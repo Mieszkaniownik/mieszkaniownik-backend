@@ -1,5 +1,3 @@
-import { BuildingType, OwnerType, ParkingType } from "@prisma/client";
-
 import {
   Inject,
   Injectable,
@@ -10,6 +8,11 @@ import {
 
 import { AlertService } from "../alert/alert.service";
 import { DatabaseService } from "../database/database.service";
+import {
+  BuildingType,
+  OwnerType,
+  ParkingType,
+} from "../generated/prisma/client";
 import { NotificationService } from "../notification/notification.service";
 import { CreateMatchDto } from "./dto/create-match.dto";
 import { MatchSortBy, QueryMatchesDto } from "./dto/query-matches.dto";

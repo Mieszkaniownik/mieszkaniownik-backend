@@ -2,6 +2,8 @@ import { Client, EmbedBuilder, WebhookClient } from "discord.js";
 
 import { Injectable, Logger } from "@nestjs/common";
 
+import { assertSafeWebhookTarget } from "../../validators/safe-webhook";
+
 @Injectable()
 export class DiscordService {
   private readonly logger = new Logger(DiscordService.name);
@@ -59,6 +61,11 @@ export class DiscordService {
     }
   }
 
+  private maskWebhookUrl(url: string): string {
+    const masked = url.replace(/(\/webhooks\/)\d+\/[^/?#]+/, "$1<redacted>");
+    return masked === url ? "<invalid-webhook-url>" : masked;
+  }
+
   async sendWebhookMessage(
     webhookUrl: string,
     content: string,
@@ -78,7 +85,9 @@ export class DiscordService {
     }[],
   ): Promise<boolean> {
     try {
-      this.logger.debug(`Sending Discord webhook message to: ${webhookUrl}`);
+      this.logger.debug(
+        `Sending Discord webhook message to: ${this.maskWebhookUrl(webhookUrl)}`,
+      );
       this.logger.debug(`Content: ${content}`);
       this.logger.debug(`Number of embeds: ${String(embeds?.length ?? 0)}`);
 
@@ -92,6 +101,7 @@ export class DiscordService {
         }
       }
 
+      await assertSafeWebhookTarget(webhookUrl);
       const webhook = new WebhookClient({ url: webhookUrl });
 
       const discordEmbeds = embeds?.map((embed, index) => {
@@ -396,7 +406,7 @@ export class DiscordService {
         : "";
     const cityPart = offer.city === "" ? "" : `, ${offer.city}`;
     const addressText = `${streetPart}${streetNumberPart}${cityPart}`;
-    const mapsUrl = this.generateGoogleMapsUrl(
+    const mapsUrl = this.generateOpenStreetMapUrl(
       offer.latitude,
       offer.longitude,
       addressText,
@@ -498,10 +508,9 @@ export class DiscordService {
       addressValue += ` ${offer.streetNumber}`;
     }
 
-    const staticMapUrl = this.generateStaticMapUrl(
+    const staticMapUrl = this.generateOpenStreetMapStaticUrl(
       offer.latitude,
       offer.longitude,
-      addressText,
     );
 
     if (staticMapUrl) {
@@ -526,9 +535,7 @@ export class DiscordService {
         },
       });
     } else if (mapsUrl) {
-      this.logger.debug(
-        "Static map not available, Google Maps API key missing",
-      );
+      this.logger.debug("Static map not available, no coordinates for offer");
       embeds.push({
         title: "Lokalizacja",
         description: mapsUrl,
@@ -560,12 +567,15 @@ export class DiscordService {
       await webhook.fetchMessage("@original");
       return true;
     } catch (error) {
-      this.logger.warn(`Invalid Discord webhook URL: ${webhookUrl}`, error);
+      this.logger.warn(
+        `Invalid Discord webhook URL: ${this.maskWebhookUrl(webhookUrl)}`,
+        error,
+      );
       return false;
     }
   }
 
-  private generateGoogleMapsUrl(
+  private generateOpenStreetMapUrl(
     latitude?: number | null,
     longitude?: number | null,
     address?: string,
@@ -578,43 +588,31 @@ export class DiscordService {
       longitude !== null &&
       longitude !== 0
     ) {
-      return `https://www.google.com/maps/search/?api=1&query=${String(latitude)},${String(longitude)}`;
+      return `https://www.openstreetmap.org/?mlat=${String(latitude)}&mlon=${String(longitude)}#map=14/${String(latitude)}/${String(longitude)}`;
     } else if (address !== undefined && address !== "") {
-      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+      return `https://www.openstreetmap.org/search?query=${encodeURIComponent(address)}`;
     }
     return "";
   }
 
-  private generateStaticMapUrl(
+  private generateOpenStreetMapStaticUrl(
     latitude?: number | null,
     longitude?: number | null,
-    address?: string,
   ): string {
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-    if (apiKey === undefined || apiKey === "") {
-      this.logger.debug("Google Maps API key not set - static maps disabled.");
+    if (
+      latitude === undefined ||
+      latitude === null ||
+      latitude === 0 ||
+      longitude === undefined ||
+      longitude === null ||
+      longitude === 0
+    ) {
       return "";
     }
 
     const size = "600x400";
     const zoom = "14";
-    const maptype = "roadmap";
-
-    if (
-      latitude !== undefined &&
-      latitude !== null &&
-      latitude !== 0 &&
-      longitude !== undefined &&
-      longitude !== null &&
-      longitude !== 0
-    ) {
-      const marker = `markers=color:red%7Clabel:M%7C${String(latitude)},${String(longitude)}`;
-      return `https://maps.googleapis.com/maps/api/staticmap?center=${String(latitude)},${String(longitude)}&zoom=${zoom}&size=${size}&maptype=${maptype}&${marker}&key=${apiKey}`;
-    } else if (address !== undefined && address !== "") {
-      const encodedAddress = encodeURIComponent(address);
-      const marker = `markers=color:red%7Clabel:M%7C${encodedAddress}`;
-      return `https://maps.googleapis.com/maps/api/staticmap?center=${encodedAddress}&zoom=${zoom}&size=${size}&maptype=${maptype}&${marker}&key=${apiKey}`;
-    }
-    return "";
+    const marker = `${String(latitude)},${String(longitude)},red-pushpin`;
+    return `https://staticmap.openstreetmap.de/staticmap.php?center=${String(latitude)},${String(longitude)}&zoom=${zoom}&size=${size}&maptype=mapnik&markers=${marker}`;
   }
 }

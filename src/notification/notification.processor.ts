@@ -173,7 +173,7 @@ export class NotificationProcessor extends WorkerHost {
       };
 
       const emailData = this.emailService.generateMatchNotificationEmail(
-        user.name ?? user.username ?? user.email,
+        user.username ?? user.email,
         alert.name,
         offerData,
       );

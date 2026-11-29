@@ -124,7 +124,7 @@ export class AnalyseController {
   })
   async getDataStats(@Req() request?: UserRequest) {
     try {
-      const userId = request?.user.id;
+      const userId = (request?.user as { id?: number } | undefined)?.id;
 
       if (userId === undefined) {
         this.logger.log("Data stats requested for all offers");

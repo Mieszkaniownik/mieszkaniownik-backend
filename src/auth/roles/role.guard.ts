@@ -1,5 +1,3 @@
-import { Role } from "@prisma/client";
-
 import {
   CanActivate,
   ExecutionContext,
@@ -8,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 
+import { Role } from "../../generated/prisma/client";
 import { UserRequest } from "../dto/user-request";
 import { ROLES_KEY } from "./role.decorator";
 

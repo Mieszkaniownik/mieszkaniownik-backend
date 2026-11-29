@@ -24,7 +24,7 @@ spec:
         - name: PORT
           value: "5001"
         - name: DATABASE_URL
-          value: "postgresql://mieszkaniownik_user:8p7zmTxdnQVF6/zcDBXr4y4wxBCi2Pl1m9s0i3SR2FI=@127.0.0.1:5432/mieszkaniownik?sslmode=require"
+          value: "postgresql://mieszkaniownik_user:REPLACE_ME@127.0.0.1:5432/mieszkaniownik?sslmode=require"
         - name: POSTGRES_HOST
           value: "127.0.0.1"
         - name: REDIS_HOST

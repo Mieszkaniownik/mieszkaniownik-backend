@@ -1,7 +1,10 @@
-import { BuildingType, OwnerType, ParkingType } from "@prisma/client";
-
 import { Injectable, Logger } from "@nestjs/common";
 
+import {
+  BuildingType,
+  OwnerType,
+  ParkingType,
+} from "../../generated/prisma/client";
 import { CreateOfferDto } from "../../offer/dto/create-offer.dto";
 
 @Injectable()

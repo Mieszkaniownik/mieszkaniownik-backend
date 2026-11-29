@@ -3,19 +3,24 @@ import { PassportModule } from "@nestjs/passport";
 
 import { CoreModule } from "../core/core.module";
 import { DatabaseModule } from "../database/database.module";
+import { NotificationModule } from "../notification/notification.module";
 import { UserModule } from "../user/user.module";
+import { AuthTokenService } from "./auth-token.service";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
+import { OAuthExchangeService } from "./oauth-exchange.service";
 import { DiscordStrategy } from "./strategies/discord.strategy";
 import { GoogleStrategy } from "./strategies/google.strategy";
 import { JwtStrategy } from "./strategies/jwt.strategy";
 
 const providers: (
   | typeof AuthService
+  | typeof AuthTokenService
+  | typeof OAuthExchangeService
   | typeof JwtStrategy
   | typeof GoogleStrategy
   | typeof DiscordStrategy
-)[] = [AuthService, JwtStrategy];
+)[] = [AuthService, AuthTokenService, OAuthExchangeService, JwtStrategy];
 
 if (
   process.env.GOOGLE_CLIENT_ID !== undefined &&
@@ -47,6 +52,7 @@ if (
     UserModule,
     PassportModule.register({ defaultStrategy: "jwt" }),
     CoreModule,
+    NotificationModule,
   ],
   exports: [AuthService],
 })

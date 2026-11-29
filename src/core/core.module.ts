@@ -1,11 +1,13 @@
 import { Module } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 
+import { getJwtExpiresIn, getJwtSecret } from "../auth/jwt.config";
+
 @Module({
   imports: [
     JwtModule.register({
-      secret: "mieszkaniownik-jwt-secret",
-      signOptions: { expiresIn: "1h" },
+      secret: getJwtSecret(),
+      signOptions: { expiresIn: getJwtExpiresIn() },
     }),
   ],
   exports: [JwtModule],

@@ -26,7 +26,7 @@ backend:
   env:
     NODE_ENV: production
     PORT: "5001"
-    CORS_ORIGIN: "https://mieszkaniownik.wsparcie.dev,https://app.mieszkaniownik.wsparcie.dev"
+    CORS_ORIGIN: "https://mieszkaniownik.ksztabert.eu"
 
   resources:
     requests:

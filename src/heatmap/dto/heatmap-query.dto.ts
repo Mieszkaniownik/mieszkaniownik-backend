@@ -1,5 +1,14 @@
 import { Type } from "class-transformer";
-import { IsNumber, IsOptional, IsString, Max, Min } from "class-validator";
+import {
+  IsEnum,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from "class-validator";
+
+import { BuildingType } from "../../generated/prisma/client";
 
 export class HeatmapQueryDto {
   @IsOptional()
@@ -35,8 +44,8 @@ export class HeatmapQueryDto {
   maxViews?: number;
 
   @IsOptional()
-  @IsString()
-  buildingType?: string;
+  @IsEnum(BuildingType)
+  buildingType?: BuildingType;
 
   @IsOptional()
   @Type(() => Number)
