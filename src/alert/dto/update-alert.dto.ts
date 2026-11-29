@@ -1,23 +1,14 @@
-import { AlertStatus } from "@prisma/client";
-import { Transform } from "class-transformer";
-import { IsEnum, IsInt, IsOptional, Min } from "class-validator";
+import { IsEnum, IsOptional } from "class-validator";
 
-import { PartialType } from "@nestjs/mapped-types";
+import { OmitType, PartialType } from "@nestjs/mapped-types";
 
+import { AlertStatus } from "../../generated/prisma/client";
 import { CreateAlertDto } from "./create-alert.dto";
 
-export class UpdateAlertDto extends PartialType(CreateAlertDto) {
+export class UpdateAlertDto extends PartialType(
+  OmitType(CreateAlertDto, ["userId"] as const),
+) {
   @IsOptional()
   @IsEnum(AlertStatus)
   status?: AlertStatus;
-
-  @IsOptional()
-  @Transform(({ value }) =>
-    value !== undefined && value !== null && value !== ""
-      ? Number.parseInt(String(value))
-      : 0,
-  )
-  @IsInt()
-  @Min(0)
-  matchesCount?: number;
 }

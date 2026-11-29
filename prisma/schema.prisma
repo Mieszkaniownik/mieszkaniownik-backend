@@ -1,16 +1,12 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
 
 generator client {
   provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 enum Role {
@@ -35,6 +31,26 @@ enum OwnerType {
   PRIVATE
   COMPANY
   ALL
+}
+
+enum AuthTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model AuthToken {
+  id        Int           @id @default(autoincrement())
+  tokenHash String        @unique @db.VarChar(64)
+  type      AuthTokenType
+  userId    Int
+  expiresAt DateTime      @db.Timestamptz
+  usedAt    DateTime?     @db.Timestamptz
+  createdAt DateTime      @default(now()) @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("auth_tokens")
 }
 
 enum BuildingType {
@@ -86,19 +102,20 @@ model User {
   password  String?  @db.VarChar(255)
   role      Role     @default(USER)
   username  String?  @db.VarChar(255)
-  name      String?  @db.VarChar(100)
-  surname   String?  @db.VarChar(100)
-  phone     String?  @db.VarChar(25)
-  city      String?  @db.Text
   active    Boolean  @default(true)
   createdAt DateTime @default(now()) @db.Timestamptz
   updatedAt DateTime @updatedAt @db.Timestamptz
   lastLogin DateTime @default(now()) @db.Timestamptz
   googleId  String?  @unique @db.VarChar(255)
   discordId String?  @unique @db.VarChar(255)
+  emailVerified       Boolean   @default(false)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime? @db.Timestamptz
+  tokenVersion        Int       @default(0)
 
   alerts        Alert[]
   notifications Notification[]
+  authTokens    AuthToken[]
 
   @@index([email])
   @@index([active, role])
@@ -234,4 +251,25 @@ model Notification {
   @@index([sent, createdAt])
   @@index([alertId])
   @@map("notifications")
+}
+
+model AppSetting {
+  key       String   @id @db.VarChar(100)
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz
+  updatedBy String?  @db.VarChar(255)
+
+  @@map("app_settings")
+}
+
+model AdminAuditLog {
+  id         Int      @id @default(autoincrement())
+  actorEmail String   @db.VarChar(255)
+  action     String   @db.VarChar(100)
+  payload    Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  @@index([createdAt])
+  @@index([actorEmail, createdAt])
+  @@map("admin_audit_logs")
 }

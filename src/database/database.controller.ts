@@ -1,6 +1,6 @@
-import { Role } from "@prisma/client";
-
 import {
+  BadRequestException,
+  Body,
   Controller,
   Get,
   HttpCode,
@@ -17,16 +17,23 @@ import {
 } from "@nestjs/swagger";
 
 import { AuthGuard } from "../auth/auth.guard";
+import type { UserRequest } from "../auth/dto/user-request";
 import { Roles } from "../auth/roles/role.decorator";
 import { RoleGuard } from "../auth/roles/role.guard";
+import { Role } from "../generated/prisma/client";
+import { AdminAuditService } from "./admin-audit.service";
 import { DatabaseService } from "./database.service";
+import { ClearDatabaseDto } from "./dto/clear-database.dto";
 import type { DatabaseRequest } from "./dto/database-request";
 import type { DatabaseStatsDto } from "./dto/database-stats.dto";
 
 @Controller("database")
 @ApiTags("database")
 export class DatabaseController {
-  constructor(private databaseService: DatabaseService) {}
+  constructor(
+    private databaseService: DatabaseService,
+    private readonly audit: AdminAuditService,
+  ) {}
 
   @Get("stats")
   @ApiOperation({ summary: "Get database statistics" })
@@ -53,7 +60,15 @@ export class DatabaseController {
   @HttpCode(HttpStatus.OK)
   @Roles(Role.ADMIN)
   @ApiBearerAuth("access-token")
-  async clearAllData(): Promise<{ message: string }> {
+  async clearAllData(
+    @Req() request: UserRequest,
+    @Body() dto: ClearDatabaseDto,
+  ): Promise<{ message: string }> {
+    if (dto.confirm !== "CLEAR") {
+      throw new BadRequestException('Send {"confirm":"CLEAR"} to clear data');
+    }
+
+    await this.audit.log(request.user.email, "database.clear");
     await this.databaseService.clearAllData();
     return { message: "All data cleared successfully" };
   }

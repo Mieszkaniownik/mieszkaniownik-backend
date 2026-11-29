@@ -3,6 +3,7 @@ import { Job } from "bullmq";
 import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { Logger, OnModuleInit } from "@nestjs/common";
 
+import { ScraperControlService } from "../scraper-control.service";
 import { BrowserSetupService } from "../services/browser-setup.service";
 import { OtodomScraperService } from "../services/otodom-scraper.service";
 
@@ -16,6 +17,7 @@ export class OtodomNewProcessor extends WorkerHost implements OnModuleInit {
   constructor(
     private readonly otodomScraperService: OtodomScraperService,
     private readonly browserSetup: BrowserSetupService,
+    private readonly control: ScraperControlService,
   ) {
     super();
   }
@@ -27,31 +29,49 @@ export class OtodomNewProcessor extends WorkerHost implements OnModuleInit {
   }
 
   async process(job: Job<{ url: string; isNew?: boolean }>): Promise<void> {
+    if (!(await this.control.isEnabled())) {
+      this.logger.debug(
+        `Scraper disabled; skipping job ${job.id ?? "unknown"} (${job.data.url})`,
+      );
+      return;
+    }
+
+    const url = job.data.url;
+    const isNew = true;
+    const mode = this.otodomScraperService.getApiMode();
+
     this.logger.log(
-      `Processing NEW Otodom offer: ${job.data.url} (Job ID: ${job.id ?? "unknown"})`,
+      `Processing NEW Otodom offer: ${url} (Job ID: ${job.id ?? "unknown"}, mode: ${mode})`,
     );
 
-    try {
-      await this.browserSetup.scrapeWithBrowser(
-        job.data.url,
-        true,
-        async (page) => {
-          await this.otodomScraperService.processOffer(
-            page,
-            job.data.url,
-            true,
-          );
-        },
-      );
-
+    if (
+      mode === "preferred" &&
+      (await this.otodomScraperService.processOfferViaHttp(url, isNew))
+    ) {
       this.logger.log(
-        `Successfully processed NEW Otodom offer: ${job.data.url}`,
+        `Successfully processed NEW Otodom offer via HTTP fast-path: ${url}`,
       );
+      return;
+    }
+
+    try {
+      await this.browserSetup.scrapeWithBrowser(url, true, async (page) => {
+        await this.otodomScraperService.processOffer(page, url, isNew);
+      });
+
+      this.logger.log(`Successfully processed NEW Otodom offer: ${url}`);
     } catch (error) {
-      this.logger.error(
-        `Failed to process NEW Otodom offer: ${job.data.url}`,
-        error,
-      );
+      if (
+        mode === "fallback" &&
+        (await this.otodomScraperService.processOfferViaHttp(url, isNew))
+      ) {
+        this.logger.warn(
+          `Browser scrape failed for ${url}; saved via HTTP fast-path instead`,
+        );
+        return;
+      }
+
+      this.logger.error(`Failed to process NEW Otodom offer: ${url}`, error);
       throw error;
     }
   }

@@ -1,6 +1,6 @@
-import { Role, User } from "@prisma/client";
-
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+
+import { Role, User } from "../../generated/prisma/client";
 
 export class UserResponseDto {
   @ApiProperty()
@@ -14,18 +14,6 @@ export class UserResponseDto {
 
   @ApiPropertyOptional()
   username?: string | null;
-
-  @ApiPropertyOptional()
-  name?: string | null;
-
-  @ApiPropertyOptional()
-  surname?: string | null;
-
-  @ApiPropertyOptional()
-  phone?: string | null;
-
-  @ApiPropertyOptional()
-  city?: string | null;
 
   @ApiProperty()
   active: boolean;
@@ -43,10 +31,6 @@ export function userToMetadata(user: User): UserResponseDto {
     email: user.email,
     role: user.role,
     username: user.username,
-    name: user.name,
-    surname: user.surname,
-    phone: user.phone,
-    city: user.city,
     active: user.active,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,

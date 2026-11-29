@@ -1,9 +1,8 @@
-import { Role, User } from "@prisma/client";
-
 import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -19,10 +18,13 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 
 import { AuthGuard } from "../auth/auth.guard";
 import { Roles } from "../auth/roles/role.decorator";
 import { RoleGuard } from "../auth/roles/role.guard";
+import { Role } from "../generated/prisma/client";
+import { DeleteAccountDto } from "./dto/delete-account.dto";
 import { UpdateUserDto } from "./dto/update-user.dto";
 import { UserResponseDto } from "./dto/user-response.dto";
 import { UserService } from "./user.service";
@@ -38,7 +40,8 @@ export class UserController {
     status: 200,
     description: "List of users retrieved successfully",
   })
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles(Role.ADMIN)
   @ApiBearerAuth("access-token")
   async findAll(): Promise<UserResponseDto[]> {
     return this.userService.findAll();
@@ -57,8 +60,14 @@ export class UserController {
     status: 404,
     description: "User not found",
   })
-  async findOne(@Param("email") email: string): Promise<User | null> {
-    return this.userService.findOne(email);
+  async findOne(
+    @Param("email") email: string,
+    @Request() request: { user: { email: string; role: Role } },
+  ): Promise<UserResponseDto> {
+    if (request.user.role !== Role.ADMIN && request.user.email !== email) {
+      throw new ForbiddenException("You can only view your own profile.");
+    }
+    return this.userService.findOneMetadata(email);
   }
 
   @Patch(":email")
@@ -121,6 +130,26 @@ export class UserController {
   @ApiBearerAuth("access-token")
   async activate(@Param("email") email: string): Promise<UserResponseDto> {
     return this.userService.activate(email);
+  }
+
+  @Delete("me")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: "Delete the signed-in user's own account" })
+  @ApiResponse({ status: 204, description: "Account deleted" })
+  @ApiResponse({ status: 401, description: "Wrong password" })
+  @ApiResponse({
+    status: 403,
+    description: "The last administrator cannot be deleted",
+  })
+  @UseGuards(AuthGuard, RoleGuard)
+  @Roles(Role.ADMIN, Role.USER)
+  @ApiBearerAuth("access-token")
+  async removeSelf(
+    @Body() body: DeleteAccountDto,
+    @Request() request: { user: { email: string } },
+  ): Promise<void> {
+    return this.userService.deleteOwnAccount(request.user.email, body.password);
   }
 
   @Delete(":email")

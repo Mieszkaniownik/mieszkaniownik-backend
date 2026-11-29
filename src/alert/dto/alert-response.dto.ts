@@ -4,7 +4,7 @@ import type {
   NotificationMethod,
   OwnerType,
   ParkingType,
-} from "@prisma/client";
+} from "../../generated/prisma/client";
 
 export class AlertResponseDto {
   id: number;

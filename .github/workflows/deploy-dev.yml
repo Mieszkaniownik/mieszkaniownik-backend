@@ -1,14 +1,8 @@
 name: Deploy Backend to Development
 
 on:
-  push:
-    branches:
-      - dev
-  pull_request:
-    branches:
-      - main
+  # Disabled: pushes to dev and PRs no longer deploy to the old GKE dev cluster. Run it by hand if needed.
   workflow_dispatch:
-
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   GKE_CLUSTER: mieszkaniownik-backend-cluster

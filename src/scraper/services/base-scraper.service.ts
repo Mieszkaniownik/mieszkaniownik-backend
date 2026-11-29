@@ -17,7 +17,7 @@ export class BaseScraperService {
     private readonly matchService: MatchService,
     private readonly scraperService: ScraperService,
     private readonly geocodingService: ScraperGeocodingService,
-    private readonly googleAiService: aiAddressExtractorService,
+    private readonly aiService: aiAddressExtractorService,
   ) {}
 
   async extractAndGeocodeAddress(
@@ -108,7 +108,7 @@ export class BaseScraperService {
     }
 
     try {
-      return await this.googleAiService.generateSummary(title, description);
+      return await this.aiService.generateSummary(title, description);
     } catch (error) {
       this.logger.warn(
         `Failed to generate summary: ${error instanceof Error ? error.message : "Unknown error"}`,

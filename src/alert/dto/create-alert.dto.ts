@@ -1,9 +1,3 @@
-import {
-  BuildingType,
-  NotificationMethod,
-  OwnerType,
-  ParkingType,
-} from "@prisma/client";
 import { Transform } from "class-transformer";
 import {
   IsArray,
@@ -13,13 +7,20 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUrl,
   Max,
   MaxLength,
   Min,
 } from "class-validator";
 
 import { ApiProperty } from "@nestjs/swagger";
+
+import {
+  BuildingType,
+  NotificationMethod,
+  OwnerType,
+  ParkingType,
+} from "../../generated/prisma/client";
+import { IsDiscordWebhook } from "../../validators/discord-webhook.validator";
 
 export class CreateAlertDto {
   @ApiProperty()
@@ -151,7 +152,8 @@ export class CreateAlertDto {
   keywords?: string[];
 
   @IsOptional()
-  @IsUrl()
+  @IsString()
+  @IsDiscordWebhook()
   discordWebhook?: string;
 
   @IsOptional()

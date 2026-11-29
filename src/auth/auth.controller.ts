@@ -9,6 +9,7 @@ import {
   Post,
   Req,
   Res,
+  UnauthorizedException,
   UseGuards,
 } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
@@ -18,21 +19,36 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 
 import { RegisterDto } from "../user/dto/register.dto";
 import { UserResponseDto } from "../user/dto/user-response.dto";
 import { AuthGuard as JwtAuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
+import { ForgotPasswordDto } from "./dto/forgot-password.dto";
 import { LoginDto } from "./dto/login.dto";
+import { OAuthExchangeDto } from "./dto/oauth-exchange.dto";
+import { ResendVerificationDto } from "./dto/resend-verification.dto";
+import { ResetPasswordDto } from "./dto/reset-password.dto";
 import { ResponseDto } from "./dto/response.dto";
+import { VerifyEmailDto } from "./dto/verify-email.dto";
+import {
+  DiscordCallbackGuard,
+  GoogleCallbackGuard,
+} from "./oauth-callback.guard";
+import { OAuthExchangeService } from "./oauth-exchange.service";
 
 @ApiTags("auth")
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly oauthExchange: OAuthExchangeService,
+  ) {}
 
   @Post("login")
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @ApiOperation({
     summary: "Log in with an existing account",
   })
@@ -44,18 +60,27 @@ export class AuthController {
     status: 401,
     description: "Invalid credentials or account deactivated",
   })
-  async signIn(@Body() loginDto: LoginDto): Promise<ResponseDto> {
-    return this.authService.signIn(loginDto.email, loginDto.password);
+  async signIn(
+    @Body() loginDto: LoginDto,
+    @Req() request: Request,
+  ): Promise<ResponseDto> {
+    return this.authService.signIn(
+      loginDto.email,
+      loginDto.password,
+      request.ip,
+    );
   }
 
   @Post("register")
   @HttpCode(HttpStatus.CREATED)
+  @Throttle({ default: { limit: 10, ttl: 3_600_000 } })
   @ApiOperation({
     summary: "Create a new account",
   })
   @ApiResponse({
     status: 201,
-    description: "Account created successfully",
+    description:
+      "Verification email sent (same response whether or not the email is already registered)",
   })
   @ApiResponse({
     status: 400,
@@ -63,13 +88,12 @@ export class AuthController {
   })
   @ApiResponse({
     status: 409,
-    description: "Account already exists",
+    description: "Username already taken",
   })
-  async signUp(@Body() registerDto: RegisterDto): Promise<ResponseDto> {
+  async signUp(@Body() registerDto: RegisterDto): Promise<{ message: string }> {
     return this.authService.signUp(
       registerDto.email,
-      registerDto.name,
-      registerDto.surname,
+      registerDto.username,
       registerDto.password,
     );
   }
@@ -111,8 +135,10 @@ export class AuthController {
     const isAvailable =
       process.env.GOOGLE_CLIENT_ID !== undefined &&
       process.env.GOOGLE_CLIENT_ID !== "" &&
+      process.env.GOOGLE_CLIENT_ID !== "disabled" &&
       process.env.GOOGLE_CLIENT_SECRET !== undefined &&
-      process.env.GOOGLE_CLIENT_SECRET !== "";
+      process.env.GOOGLE_CLIENT_SECRET !== "" &&
+      process.env.GOOGLE_CLIENT_SECRET !== "disabled";
     return { available: isAvailable };
   }
 
@@ -129,7 +155,7 @@ export class AuthController {
   async googleAuth() {}
 
   @Get("google/callback")
-  @UseGuards(AuthGuard("google"))
+  @UseGuards(GoogleCallbackGuard)
   @ApiOperation({
     summary: "Handle Google OAuth callback",
   })
@@ -145,15 +171,16 @@ export class AuthController {
       const googleUser = request.user as {
         googleId: string;
         email: string;
-        name?: string;
-        surname?: string;
         picture?: string;
       };
 
       const result = await this.authService.googleLogin(googleUser);
 
       const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
-      response.redirect(`${frontendUrl}/auth/callback?token=${result.token}`);
+      const code = await this.oauthExchange.createCode(result.token);
+      response.redirect(
+        `${frontendUrl}/auth/callback?code=${encodeURIComponent(code)}`,
+      );
     } catch (error) {
       console.error("Google auth error:", error);
       const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
@@ -174,8 +201,10 @@ export class AuthController {
     const isAvailable =
       process.env.DISCORD_CLIENT_ID !== undefined &&
       process.env.DISCORD_CLIENT_ID !== "" &&
+      process.env.DISCORD_CLIENT_ID !== "disabled" &&
       process.env.DISCORD_CLIENT_SECRET !== undefined &&
-      process.env.DISCORD_CLIENT_SECRET !== "";
+      process.env.DISCORD_CLIENT_SECRET !== "" &&
+      process.env.DISCORD_CLIENT_SECRET !== "disabled";
     return { available: isAvailable };
   }
 
@@ -192,7 +221,7 @@ export class AuthController {
   async discordAuth() {}
 
   @Get("discord/callback")
-  @UseGuards(AuthGuard("discord"))
+  @UseGuards(DiscordCallbackGuard)
   @ApiOperation({
     summary: "Handle Discord OAuth callback",
   })
@@ -208,8 +237,6 @@ export class AuthController {
       const discordUser = request.user as {
         discordId: string;
         email: string;
-        name?: string;
-        surname?: string;
         username?: string;
         avatar?: string;
       };
@@ -217,11 +244,82 @@ export class AuthController {
       const result = await this.authService.discordLogin(discordUser);
 
       const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
-      response.redirect(`${frontendUrl}/auth/callback?token=${result.token}`);
+      const code = await this.oauthExchange.createCode(result.token);
+      response.redirect(
+        `${frontendUrl}/auth/callback?code=${encodeURIComponent(code)}`,
+      );
     } catch (error) {
       console.error("Discord auth error:", error);
       const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:5173";
       response.redirect(`${frontendUrl}/login?error=oauth_failed`);
     }
+  }
+
+  @Post("oauth/exchange")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: "Exchange a one-time OAuth code for a JWT",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Token issued successfully",
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Invalid or expired code",
+  })
+  async exchangeOAuthCode(@Body() dto: OAuthExchangeDto): Promise<ResponseDto> {
+    const token = await this.oauthExchange.consumeCode(dto.code);
+    if (token === null) {
+      throw new UnauthorizedException("Invalid or expired OAuth code");
+    }
+    return { token };
+  }
+
+  @Post("verify-email")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: "Verify an account email address" })
+  @ApiResponse({ status: 200, description: "Email verified" })
+  @ApiResponse({ status: 401, description: "Invalid or expired token" })
+  async verifyEmail(@Body() dto: VerifyEmailDto): Promise<{ message: string }> {
+    return this.authService.verifyEmail(dto.token);
+  }
+
+  @Post("resend-verification")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({ summary: "Resend the email verification link" })
+  @ApiResponse({ status: 200, description: "Sent if applicable" })
+  async resendVerification(
+    @Body() dto: ResendVerificationDto,
+  ): Promise<{ message: string }> {
+    return this.authService.resendVerification(dto.email);
+  }
+
+  @Post("forgot-password")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: "Request a password reset link" })
+  @ApiResponse({
+    status: 200,
+    description: "Reset link sent if account exists",
+  })
+  async forgotPassword(
+    @Body() dto: ForgotPasswordDto,
+  ): Promise<{ message: string }> {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Post("reset-password")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @ApiOperation({ summary: "Reset a password using a one-time token" })
+  @ApiResponse({ status: 200, description: "Password reset" })
+  @ApiResponse({ status: 401, description: "Invalid or expired token" })
+  async resetPassword(
+    @Body() dto: ResetPasswordDto,
+  ): Promise<{ message: string }> {
+    return this.authService.resetPassword(dto.token, dto.password);
   }
 }

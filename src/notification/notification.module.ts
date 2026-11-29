@@ -30,6 +30,11 @@ import { OAuthRefreshService } from "./services/oauth-refresh.service";
     NotificationProcessor,
     OAuthRefreshService,
   ],
-  exports: [NotificationService],
+  exports: [
+    NotificationService,
+    EmailService,
+    DiscordService,
+    OAuthRefreshService,
+  ],
 })
 export class NotificationModule {}

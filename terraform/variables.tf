@@ -120,5 +120,5 @@ variable "github_repo" {
 variable "domain" {
   description = "Domain name for the application"
   type        = string
-  default     = "mieszkaniownik.wsparcie.dev"
+  default     = "mieszkaniownik.ksztabert.eu"
 }

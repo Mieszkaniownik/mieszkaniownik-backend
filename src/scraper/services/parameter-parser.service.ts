@@ -1,6 +1,10 @@
-import { BuildingType, OwnerType, ParkingType } from "@prisma/client";
-
 import { Injectable } from "@nestjs/common";
+
+import {
+  BuildingType,
+  OwnerType,
+  ParkingType,
+} from "../../generated/prisma/client";
 
 export interface ParsedOfferParameters {
   footage: number | null;

@@ -1,10 +1,10 @@
-import { Role } from "@prisma/client";
 import { ExtractJwt, Strategy } from "passport-jwt";
 
 import { Injectable } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
 
 import { AuthService } from "../auth.service";
+import { getJwtSecret } from "../jwt.config";
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -12,12 +12,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: "mieszkaniownik-jwt-secret",
+      secretOrKey: getJwtSecret(),
     });
   }
 
-  async validate(payload: { email: string; sub: string; role: Role }) {
-    const user = await this.authService.validateToken(payload);
-    return Object.assign({}, user, { role: payload.role });
+  async validate(payload: { email: string; sub: string; tv?: number }) {
+    return this.authService.validateToken(payload);
   }
 }

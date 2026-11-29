@@ -1,10 +1,10 @@
-import { NotificationMethod } from "@prisma/client";
 import { Queue } from "bullmq";
 
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable, Logger } from "@nestjs/common";
 
 import { DatabaseService } from "../database/database.service";
+import { NotificationMethod } from "../generated/prisma/client";
 import { CreateNotificationDto } from "./dto/create-notification.dto";
 import {
   DiscordJobData,
@@ -52,7 +52,6 @@ export class NotificationService {
             id: true,
             email: true,
             username: true,
-            name: true,
           },
         },
         alert: {
@@ -77,7 +76,6 @@ export class NotificationService {
             id: true,
             email: true,
             username: true,
-            name: true,
           },
         },
         alert: {

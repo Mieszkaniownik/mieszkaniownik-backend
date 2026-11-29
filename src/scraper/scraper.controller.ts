@@ -1,64 +1,106 @@
-import { Body, Controller, Get, Post, SetMetadata } from "@nestjs/common";
-import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Post,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from "@nestjs/swagger";
 
+import { AuthGuard } from "../auth/auth.guard";
+import type { UserRequest } from "../auth/dto/user-request";
+import { Roles } from "../auth/roles/role.decorator";
+import { RoleGuard } from "../auth/roles/role.guard";
+import { AdminAuditService } from "../database/admin-audit.service";
+import { Role } from "../generated/prisma/client";
 import { ScrapeRequestDto } from "./dto/scrape-request.dto";
+import { ScraperControlService } from "./scraper-control.service";
 import { ScraperService, SortOrder } from "./scraper.service";
 import { OtodomAuthService } from "./services/otodom-auth.service";
 
-export const IS_PUBLIC_KEY = "isPublic";
-export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
-
 @ApiTags("scraper")
+@ApiBearerAuth("access-token")
+@UseGuards(AuthGuard, RoleGuard)
+@Roles(Role.ADMIN)
 @Controller("scraper")
 export class ScraperController {
   constructor(
     private readonly scraperService: ScraperService,
     private readonly otodomAuth: OtodomAuthService,
+    private readonly control: ScraperControlService,
+    private readonly audit: AdminAuditService,
   ) {}
 
-  @Post("start")
+  @Get("status")
   @ApiOperation({
-    summary: "Start the scraper for all platforms",
+    summary: "Get scraper control state and queue status",
   })
   @ApiResponse({
     status: 200,
-    description: "Scraper started successfully",
+    description: "Scraper status retrieved",
+  })
+  async getStatus() {
+    return this.control.status();
+  }
+
+  @Post("start")
+  @ApiOperation({
+    summary: "Enable scheduled scraping and resume queues",
   })
   @ApiResponse({
-    status: 500,
-    description: "Internal server error",
+    status: 200,
+    description: "Scraper enabled",
   })
-  startScraping() {
-    this.scraperService.handleCron().catch((error: unknown) => {
-      console.error("Error in background scraper:", error);
-    });
-    return { message: "Scraper started successfully" };
+  async startScraping(@Req() request: UserRequest) {
+    const state = await this.control.start(request.user.email);
+    return { message: "Scraper enabled", enabled: state.enabled };
+  }
+
+  @Post("stop")
+  @ApiOperation({
+    summary: "Disable scheduled scraping and pause queues",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Scraper disabled",
+  })
+  async stopScraping(@Req() request: UserRequest) {
+    const state = await this.control.stop(request.user.email);
+    return { message: "Scraper disabled", enabled: state.enabled };
+  }
+
+  @Post("run-once")
+  @ApiOperation({
+    summary: "Run the scraper once without changing the schedule",
+  })
+  @ApiResponse({ status: 200, description: "Scraper run finished" })
+  @ApiResponse({ status: 409, description: "Scraper disabled or busy" })
+  async runOnce(@Req() request: UserRequest) {
+    return this.scraperService.runOnce(request.user.email);
   }
 
   @Post("start-with-sort")
   @ApiOperation({
-    summary: "Start scraper with custom sort order",
+    summary: "Run the scraper once with a custom sort order",
   })
   @ApiResponse({
     status: 200,
-    description: "Scraper started successfully with sort order",
+    description: "Scraper run finished with sort order",
   })
-  @ApiResponse({
-    status: 500,
-    description: "Internal server error",
-  })
-  async startScrapingWithSort(@Body() body: ScrapeRequestDto) {
-    try {
-      const { sortOrder = SortOrder.NEWEST } = body;
-      const result = await this.scraperService.scrapeWithSortOrder(sortOrder);
-      return result;
-    } catch (error) {
-      console.error("Error in scraper:", error);
-      if (error instanceof Error) {
-        console.error("Error details:", error.message, error.stack);
-      }
-      throw error;
-    }
+  @ApiResponse({ status: 409, description: "Scraper disabled or busy" })
+  async startScrapingWithSort(
+    @Req() request: UserRequest,
+    @Body() body: ScrapeRequestDto,
+  ) {
+    const { sortOrder = SortOrder.NEWEST } = body;
+    return this.scraperService.runOnce(request.user.email, sortOrder);
   }
 
   @Get("otodom-auth/status")
@@ -98,15 +140,18 @@ export class ScraperController {
     status: 500,
     description: "Authentication refresh failed",
   })
-  async refreshOtodomAuth() {
+  async refreshOtodomAuth(@Req() request: UserRequest) {
     try {
       const auth = await this.otodomAuth.forceReauth();
-      const message =
-        auth === null
-          ? "Failed to refresh Otodom authentication"
-          : "Otodom authentication refreshed successfully";
+      const success = auth !== null;
+      await this.audit.log(request.user.email, "scraper.otodom-auth.refresh", {
+        success,
+      });
+      const message = success
+        ? "Otodom authentication refreshed successfully"
+        : "Failed to refresh Otodom authentication";
       return {
-        success: Boolean(auth),
+        success,
         message,
         cookieCount: auth?.cookies.length,
       };
@@ -114,6 +159,44 @@ export class ScraperController {
       console.error("Error refreshing auth:", error);
       throw error;
     }
+  }
+
+  @Post("otodom-auth/import")
+  @ApiOperation({
+    summary: "Import an Otodom session exported from a normal browser",
+    description:
+      "Log in to otodom.pl by hand in a regular browser, export its cookies " +
+      "(Cookie-Editor JSON, DevTools JSON, or a raw Cookie header) and post " +
+      'them here as `{ "cookies": [...] }` or `{ "cookies": "a=b; c=d" }`. ' +
+      "Only otodom.pl cookies are kept.",
+  })
+  @ApiResponse({ status: 201, description: "Session imported" })
+  @ApiResponse({ status: 400, description: "No usable otodom.pl cookies" })
+  async importOtodomCookies(
+    @Req() request: UserRequest,
+    @Body() body: unknown,
+  ) {
+    let result: Awaited<ReturnType<OtodomAuthService["importCookies"]>>;
+    try {
+      result = await this.otodomAuth.importCookies(body);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : "Invalid cookie import",
+      );
+    }
+    await this.audit.log(request.user.email, "scraper.otodom-auth.import", {
+      cookieCount: result.cookieCount,
+      hasRefreshToken: result.hasRefreshToken,
+    });
+    return {
+      success: true,
+      message: result.hasRefreshToken
+        ? "Otodom session imported"
+        : "Otodom session imported, but without refresh_token: view counts will stop working once the access token expires",
+      cookieCount: result.cookieCount,
+      hasRefreshToken: result.hasRefreshToken,
+      expiresAt: new Date(result.expiresAt).toISOString(),
+    };
   }
 
   @Post("otodom-auth/clear")
@@ -124,9 +207,10 @@ export class ScraperController {
     status: 200,
     description: "Authentication cache cleared",
   })
-  async clearOtodomAuth() {
+  async clearOtodomAuth(@Req() request: UserRequest) {
     try {
       await this.otodomAuth.clearAuth();
+      await this.audit.log(request.user.email, "scraper.otodom-auth.clear");
       return {
         success: true,
         message: "Otodom authentication cache cleared",

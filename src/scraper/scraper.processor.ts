@@ -1,9 +1,9 @@
-import { BuildingType } from "@prisma/client";
 import type { Page } from "puppeteer";
 
 import { Injectable, Logger } from "@nestjs/common";
 
 import { DatabaseService } from "../database/database.service";
+import { BuildingType } from "../generated/prisma/client";
 import { MatchService } from "../match/match.service";
 import { OfferService } from "../offer/offer.service";
 import { ScraperService } from "./scraper.service";
@@ -52,7 +52,7 @@ export class ScraperProcessor {
     private readonly matchService: MatchService,
     private readonly scraperService: ScraperService,
     private readonly geocodingService: ScraperGeocodingService,
-    private readonly googleAiService: aiAddressExtractorService,
+    private readonly aiService: aiAddressExtractorService,
     private readonly browserSetup: BrowserSetupService,
     private readonly parameterParser: ParameterParserService,
   ) {}
@@ -67,7 +67,7 @@ export class ScraperProcessor {
     }
 
     try {
-      return await this.googleAiService.generateSummary(title, description);
+      return await this.aiService.generateSummary(title, description);
     } catch (error) {
       this.logger.warn(
         `Failed to generate summary: ${error instanceof Error ? error.message : "Unknown error"}`,

@@ -7,10 +7,14 @@ import { Cron, CronExpression } from "@nestjs/schedule";
 
 import { DatabaseService } from "../database/database.service";
 import type { AddressExtractionResult } from "./dto/address-extraction.interface";
+import type { ScraperTrigger } from "./scraper-control.service";
+import { ScraperControlService } from "./scraper-control.service";
 import { aiAddressExtractorService } from "./services/ai-address-extractor.service";
 import { BrowserSetupService } from "./services/browser-setup.service";
 import { OtodomAuthService } from "./services/otodom-auth.service";
+import { offerJobId } from "./services/queue-backpressure";
 import { ScraperThreadManagerService } from "./services/scraper-thread-manager.service";
+import { extractStreetAddress } from "./services/street-address-regex";
 
 export enum SortOrder {
   NEWEST = "created_at:desc",
@@ -37,9 +41,15 @@ export class ScraperService implements OnModuleInit {
     private readonly databaseService: DatabaseService,
     private readonly browserSetup: BrowserSetupService,
     private readonly otodomAuth: OtodomAuthService,
+    private readonly control: ScraperControlService,
   ) {}
 
-  onModuleInit() {
+  async onModuleInit() {
+    if (!(await this.control.isEnabled())) {
+      this.logger.warn("Scraper disabled by admin settings");
+      return;
+    }
+
     this.logger.log(
       "Starting initial multi-threaded scraping on application startup...",
     );
@@ -86,6 +96,10 @@ export class ScraperService implements OnModuleInit {
 
   @Cron("0 * * * * *")
   async monitorNewOffers() {
+    if (!(await this.control.isEnabled())) {
+      return;
+    }
+
     this.logger.log("Monitoring for new offers (2 dedicated workers)...");
 
     try {
@@ -97,68 +111,108 @@ export class ScraperService implements OnModuleInit {
 
   @Cron(CronExpression.EVERY_HOUR)
   async handleCron() {
+    if (!(await this.control.isEnabled())) {
+      this.logger.debug("Scraper disabled by admin settings");
+      return { message: "Scraper disabled" };
+    }
+
     try {
-      this.logger.log(
-        "Starting scraping job for OLX and Otodom with newest listings first",
-      );
+      await this.control.beginRun("cron", "system");
+    } catch {
+      return { message: "A scraper run is already in progress" };
+    }
 
-      const useThreads = process.env.USE_SCRAPER_THREADS !== "false";
-
-      if (useThreads) {
-        this.logger.log("Using enhanced browser pool scraping approach");
-
-        await Promise.all([
-          this.threadManager.startExistingOffersWorkers(),
-          this.threadManager.startNewOffersWorkers(),
-        ]);
-
-        return {
-          message: "Enhanced scraping completed successfully",
-          mode: "enhanced-browser-pool",
-        };
-      } else {
-        this.logger.log("Using traditional concurrent scraping approach");
-
-        const [olxResult, otodomResult] = await Promise.allSettled([
-          this.scrapeOlxListings().catch((error: unknown) => {
-            this.logger.error("OLX scraping failed:", error);
-            return {
-              error: `OLX failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-            };
-          }),
-          this.scrapeOtodomListings().catch((error: unknown) => {
-            this.logger.error("Otodom scraping failed:", error);
-            return {
-              error: `Otodom failed: ${error instanceof Error ? error.message : "Unknown error"}`,
-            };
-          }),
-        ]);
-
-        this.logger.log(
-          "OLX scraping result:",
-          olxResult.status === "fulfilled" ? "Success" : "Failed",
-        );
-        this.logger.log(
-          "Otodom scraping result:",
-          otodomResult.status === "fulfilled" ? "Success" : "Failed",
-        );
-
-        return {
-          message: "Scraping job started successfully for both OLX and Otodom",
-          olx: olxResult.status,
-          otodom: otodomResult.status,
-          mode: "concurrent",
-        };
-      }
+    try {
+      const result = await this.runScheduledScrape();
+      await this.control.finishRun(true);
+      return result;
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      await this.control.finishRun(false, message);
       this.logger.error("Error in handleCron:", error);
       if (error instanceof Error) {
         this.logger.error("Error details:", error.message, error.stack);
       }
-      throw new Error(
-        `Failed to start scraping: ${error instanceof Error ? error.message : "Unknown error"}`,
-      );
+      throw new Error(`Failed to start scraping: ${message}`);
     }
+  }
+
+  async runOnce(
+    actorEmail: string,
+    sortOrder?: SortOrder,
+    trigger: ScraperTrigger = "manual",
+  ) {
+    await this.control.beginRun(trigger, actorEmail);
+
+    try {
+      const result =
+        sortOrder === undefined
+          ? await this.runScheduledScrape()
+          : await this.scrapeWithSortOrder(sortOrder);
+      await this.control.finishRun(true);
+      return result;
+    } catch (error) {
+      await this.control.finishRun(
+        false,
+        error instanceof Error ? error.message : "Unknown error",
+      );
+      throw error;
+    }
+  }
+
+  private async runScheduledScrape() {
+    this.logger.log(
+      "Starting scraping job for OLX and Otodom with newest listings first",
+    );
+
+    const useThreads = process.env.USE_SCRAPER_THREADS !== "false";
+
+    if (useThreads) {
+      this.logger.log("Using enhanced browser pool scraping approach");
+
+      await Promise.all([
+        this.threadManager.startExistingOffersWorkers(),
+        this.threadManager.startNewOffersWorkers(),
+      ]);
+
+      return {
+        message: "Enhanced scraping completed successfully",
+        mode: "enhanced-browser-pool",
+      };
+    }
+
+    this.logger.log("Using traditional concurrent scraping approach");
+
+    const [olxResult, otodomResult] = await Promise.allSettled([
+      this.scrapeOlxListings().catch((error: unknown) => {
+        this.logger.error("OLX scraping failed:", error);
+        return {
+          error: `OLX failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+        };
+      }),
+      this.scrapeOtodomListings().catch((error: unknown) => {
+        this.logger.error("Otodom scraping failed:", error);
+        return {
+          error: `Otodom failed: ${error instanceof Error ? error.message : "Unknown error"}`,
+        };
+      }),
+    ]);
+
+    this.logger.log(
+      "OLX scraping result:",
+      olxResult.status === "fulfilled" ? "Success" : "Failed",
+    );
+    this.logger.log(
+      "Otodom scraping result:",
+      otodomResult.status === "fulfilled" ? "Success" : "Failed",
+    );
+
+    return {
+      message: "Scraping job started successfully for both OLX and Otodom",
+      olx: olxResult.status,
+      otodom: otodomResult.status,
+      mode: "concurrent",
+    };
   }
 
   private async scrapeOlxListings(
@@ -385,6 +439,7 @@ export class ScraperService implements OnModuleInit {
         "processOffer",
         { url: offerUrl, isNew },
         {
+          jobId: offerJobId(offerUrl),
           priority,
           attempts: 3,
           backoff: {
@@ -436,6 +491,14 @@ export class ScraperService implements OnModuleInit {
     this.logger.log(
       `Extracting address from text: ${textToAnalyze.slice(0, 100)}...`,
     );
+
+    const regexResult = extractStreetAddress(title, description);
+    if (regexResult !== null) {
+      this.logger.log(
+        `Address matched without AI: ${regexResult.fullAddress ?? "unknown"}`,
+      );
+      return regexResult;
+    }
 
     if (this.aiExtractor.isAvailable()) {
       try {

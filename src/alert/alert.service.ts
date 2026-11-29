@@ -1,16 +1,26 @@
 import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+
+import { DatabaseService } from "../database/database.service";
+import {
   AlertStatus,
   BuildingType,
   OwnerType,
   ParkingType,
-} from "@prisma/client";
-
-import { Injectable, NotFoundException } from "@nestjs/common";
-
-import { DatabaseService } from "../database/database.service";
+} from "../generated/prisma/client";
 import { CreateAlertDto } from "./dto/create-alert.dto";
 import { AlertSortBy, QueryAlertsDto } from "./dto/query-alerts.dto";
 import { UpdateAlertDto } from "./dto/update-alert.dto";
+
+const REQUIRED_ALERT_FIELDS = new Set([
+  "name",
+  "city",
+  "status",
+  "notificationMethod",
+]);
 
 @Injectable()
 export class AlertService {
@@ -134,9 +144,26 @@ export class AlertService {
       throw new NotFoundException(`Alert with ID ${String(id)} not found`);
     }
 
+    const {
+      userId: _ignoredUserId,
+      matchesCount: _ignoredMatches,
+      ...fields
+    } = updateAlertDto as UpdateAlertDto & {
+      userId?: unknown;
+      matchesCount?: unknown;
+    };
+    const data: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(fields)) {
+      if (value === undefined) continue;
+      if (value === null && REQUIRED_ALERT_FIELDS.has(key)) {
+        throw new BadRequestException(`${key} must not be null`);
+      }
+      data[key] = value;
+    }
+
     return this.databaseService.alert.update({
       where: { id },
-      data: updateAlertDto,
+      data,
       include: {
         user: {
           select: {

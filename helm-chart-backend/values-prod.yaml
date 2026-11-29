@@ -17,10 +17,10 @@ backend:
     NODE_ENV: production
     LOG_LEVEL: "warn"
     ENABLE_SWAGGER: "false"
-    CORS_ORIGIN: "https://mieszkaniownik.wsparcie.dev,https://app.mieszkaniownik.wsparcie.dev"
-    FRONTEND_URL: "https://mieszkaniownik.wsparcie.dev"
-    GOOGLE_CALLBACK_URL: "https://api.mieszkaniownik.wsparcie.dev/auth/google/callback"
-    DISCORD_CALLBACK_URL: "https://api.mieszkaniownik.wsparcie.dev/auth/discord/callback"
+    CORS_ORIGIN: "https://mieszkaniownik.ksztabert.eu"
+    FRONTEND_URL: "https://mieszkaniownik.ksztabert.eu"
+    GOOGLE_CALLBACK_URL: "https://mieszkaniownik.ksztabert.eu/api/auth/google/callback"
+    DISCORD_CALLBACK_URL: "https://mieszkaniownik.ksztabert.eu/api/auth/discord/callback"
     PUPPETEER_HEADLESS: "true"
     PUPPETEER_EXECUTABLE_PATH: "/usr/bin/chromium"
     CHROME_BIN: "/usr/bin/chromium"
@@ -47,7 +47,7 @@ externalDatabase:
   port: 5432
   database: "mieszkaniownik"
   user: "mieszkaniownik_user"
-  url: "postgresql://mieszkaniownik_user:8p7zmTxdnQVF6%2FzcDBXr4y4wxBCi2Pl1m9s0i3SR2FI%3D@10.97.0.3:5432/mieszkaniownik?sslmode=require"
+  url: "postgresql://mieszkaniownik_user:REPLACE_ME@10.97.0.3:5432/mieszkaniownik?sslmode=require"
 
 redis:
   enabled: false
@@ -102,12 +102,7 @@ ingress:
     kubernetes.io/ingress.allow-http: "true"
     cloud.google.com/neg: '{"ingress": true}'
   hosts:
-    - host: mieszkaniownik.wsparcie.dev
-      paths:
-        - path: /
-          pathType: Prefix
-          service: backend
-    - host: api.mieszkaniownik.wsparcie.dev
+    - host: mieszkaniownik.ksztabert.eu
       paths:
         - path: /
           pathType: Prefix
