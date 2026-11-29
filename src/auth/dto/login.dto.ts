@@ -1,24 +1,19 @@
-import {
-  IsEmail,
-  IsNotEmpty,
-  IsString,
-  MaxLength,
-  Validate,
-} from "class-validator";
+import { Transform } from "class-transformer";
+import { IsEmail, IsNotEmpty, IsString, MaxLength } from "class-validator";
 
 import { ApiProperty } from "@nestjs/swagger";
 
-import { NicePassword } from "../../validators/password.validator";
-
 export class LoginDto {
   @ApiProperty()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string" ? value.trim().toLowerCase() : value,
+  )
   @IsEmail()
   @IsString()
   @MaxLength(255)
   @IsNotEmpty()
   email: string;
 
-  @Validate(NicePassword)
   @ApiProperty()
   @IsString()
   @MaxLength(255)

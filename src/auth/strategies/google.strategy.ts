@@ -1,7 +1,10 @@
 import { Strategy, VerifyCallback } from "passport-google-oauth20";
+import type { StateStore } from "passport-oauth2";
 
 import { Injectable } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
+
+import { oauthStateStore } from "../oauth-state.store";
 
 @Injectable()
 export class GoogleStrategy extends PassportStrategy(Strategy, "google") {
@@ -27,6 +30,7 @@ export class GoogleStrategy extends PassportStrategy(Strategy, "google") {
         process.env.GOOGLE_CALLBACK_URL ??
         "http://localhost:5001/auth/google/callback",
       scope: ["email", "profile"],
+      store: oauthStateStore as unknown as StateStore,
     });
   }
 
@@ -39,7 +43,6 @@ export class GoogleStrategy extends PassportStrategy(Strategy, "google") {
     try {
       const profileData = profile as Record<string, unknown>;
       const id = profileData.id;
-      const name = profileData.name as Record<string, unknown> | undefined;
       const emails = profileData.emails as
         | Record<string, unknown>[]
         | undefined;
@@ -53,14 +56,6 @@ export class GoogleStrategy extends PassportStrategy(Strategy, "google") {
       const user = {
         googleId: String(id),
         email: typeof emailValue === "string" ? emailValue : "",
-        name:
-          name?.givenName !== undefined && typeof name.givenName === "string"
-            ? name.givenName
-            : undefined,
-        surname:
-          name?.familyName !== undefined && typeof name.familyName === "string"
-            ? name.familyName
-            : undefined,
         picture: typeof pictureValue === "string" ? pictureValue : undefined,
         accessToken,
         refreshToken,

@@ -28,7 +28,7 @@
 
 [![Puppeteer](https://img.shields.io/badge/Puppeteer-24.x-40B5A4?logo=puppeteer)](https://pptr.dev/) [![BullMQ](https://img.shields.io/badge/BullMQ-5.x-DC382D?logo=bull)](https://docs.bullmq.io/) [![Redis](https://img.shields.io/badge/Redis-7.x-DC382D?logo=redis)](https://redis.io/) [![Cheerio](https://img.shields.io/badge/Cheerio-1.x-E88C1D)](https://cheerio.js.org/)
 
-[![Google Gemini](https://img.shields.io/badge/Google_Gemini-0.x-4285F4?logo=google)](https://ai.google.dev/) [![Google Maps](https://img.shields.io/badge/Google_Maps-3.x-4285F4?logo=googlemaps)](https://developers.google.com/maps) [![Discord.js](https://img.shields.io/badge/Discord.js-14.x-5865F2?logo=discord)](https://discord.js.org/) [![Nodemailer](https://img.shields.io/badge/Nodemailer-7.x-22B8E0)](https://nodemailer.com/)
+[![Groq](https://img.shields.io/badge/Groq-LLM-000000?logo=groq)](https://groq.com/) [![OpenStreetMap](https://img.shields.io/badge/OpenStreetMap-Maps-7EBC6F?logo=openstreetmap)](https://www.openstreetmap.org/) [![Discord.js](https://img.shields.io/badge/Discord.js-14.x-5865F2?logo=discord)](https://discord.js.org/) [![Nodemailer](https://img.shields.io/badge/Nodemailer-7.x-22B8E0)](https://nodemailer.com/)
 
 [![Docker](https://img.shields.io/badge/Docker_Compose-2.x-2496ED?logo=docker)](https://www.docker.com/) [![Kubernetes](https://img.shields.io/badge/Kubernetes-1.x-326CE5?logo=kubernetes)](https://kubernetes.io/) [![Helm](https://img.shields.io/badge/Helm-3.x-0F1689?logo=helm)](https://helm.sh/) [![Nginx](https://img.shields.io/badge/Nginx-1.x-009639?logo=nginx)](https://nginx.org/) ![Terraform](https://img.shields.io/badge/Terraform-1.x-7B42BC?logo=terraform)
 
@@ -117,9 +117,9 @@ graph LR
         direction TB
         REDIS[(Redis)]
         POSTGRES[(PostgreSQL)]
-        GOOGLE[Google AI<br/>Gemini]
+        GROQ[Groq<br/>LLM API]
         NOMINATIM[Nominatim<br/>OSM]
-        GMAPS[Google<br/>Maps]
+        OSM[OpenStreetMap<br/>Maps]
         EMAIL[Gmail<br/>SMTP]
         DISCORD[Discord<br/>API]
     end
@@ -155,7 +155,7 @@ graph LR
 
     SYS_SP --> AI & PP & OA & BP
 
-    AI --> GOOGLE
+    AI --> GROQ
     OA -.->|auth cookies| OTODOM_BROWSERS
     BP -.->|browser from pool| SYS_SP
     SYS_SP --> NOMINATIM
@@ -164,7 +164,7 @@ graph LR
     DM --> POSTGRES
     MM --> POSTGRES
     MM --> NM
-    NM --> EMAIL & DISCORD & GMAPS
+    NM --> EMAIL & DISCORD & OSM
 
     OEQ & ONQ & OTEQ & OTNQ -.->|store| REDIS
 ```
@@ -306,7 +306,7 @@ flowchart TB
     AUTH -->|Yes| OTODOM_AUTH[Apply Auth<br/>Cookies]
     AUTH -->|No| PARSE
     OTODOM_AUTH --> PARSE[Parse Parameters<br/>Extract Data]
-    PARSE --> AI[AI Extraction<br/>Google Gemini]
+    PARSE --> AI[AI Extraction<br/>Groq]
     AI --> GEO[Geocoding<br/>Nominatim OSM]
     GEO --> SAVE[Save to DB<br/>PostgreSQL]
     SAVE --> MATCH[Match Check<br/>Score Calculation]

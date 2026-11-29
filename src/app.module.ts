@@ -1,6 +1,9 @@
 import { BullModule } from "@nestjs/bullmq";
 import { Module } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 
+import { AdminModule } from "./admin/admin.module";
 import { AlertModule } from "./alert/alert.module";
 import { AnalyseModule } from "./analyse/analyse.module";
 import { AppController } from "./app.controller";
@@ -17,6 +20,12 @@ import { UserModule } from "./user/user.module";
 
 @Module({
   imports: [
+    ThrottlerModule.forRoot([
+      {
+        ttl: Number.parseInt(process.env.RATE_LIMIT_TTL ?? "60", 10),
+        limit: Number.parseInt(process.env.RATE_LIMIT_MAX ?? "100", 10),
+      },
+    ]),
     BullModule.forRoot({
       connection: {
         host: process.env.REDIS_HOST ?? "localhost",
@@ -26,6 +35,7 @@ import { UserModule } from "./user/user.module";
     }),
     CoreModule,
     DatabaseModule,
+    AdminModule,
     UserModule,
     AuthModule,
     ScraperModule,
@@ -37,6 +47,12 @@ import { UserModule } from "./user/user.module";
     OfferModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
 })
 export class AppModule {}

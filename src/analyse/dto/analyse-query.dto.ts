@@ -1,6 +1,7 @@
-import { BuildingType } from "@prisma/client";
 import { Type } from "class-transformer";
 import { IsEnum, IsNumber, IsOptional, IsString, Min } from "class-validator";
+
+import { BuildingType } from "../../generated/prisma/client";
 
 export class AnalyseQueryDto {
   @IsOptional()

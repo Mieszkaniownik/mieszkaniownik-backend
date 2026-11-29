@@ -8,14 +8,53 @@ import type {
   HeatmapQuery,
 } from "./dto/heatmap.interface";
 
+const CACHE_TTL_MS = 60_000;
+const CACHE_MAX_ENTRIES = 50;
+const MAX_IMAGES_PER_POINT = 5;
+
 @Injectable()
 export class HeatmapService {
   private readonly logger = new Logger(HeatmapService.name);
+  private readonly cache = new Map<
+    string,
+    { at: number; result: Promise<HeatmapData> }
+  >();
 
   constructor(private readonly analyseService: AnalyseService) {}
 
-  async generateHeatmapData(
+  generateHeatmapData(
     query: HeatmapQuery = {},
+    userId?: number,
+  ): Promise<HeatmapData> {
+    if (userId !== undefined) {
+      return this.computeHeatmapData(query, userId);
+    }
+
+    const key = JSON.stringify(query);
+    const now = Date.now();
+    const cached = this.cache.get(key);
+    if (cached !== undefined && now - cached.at < CACHE_TTL_MS) {
+      return cached.result;
+    }
+
+    const result = this.computeHeatmapData(query, undefined);
+    this.cache.set(key, { at: now, result });
+    result.catch(() => {
+      if (this.cache.get(key)?.result === result) {
+        this.cache.delete(key);
+      }
+    });
+    if (this.cache.size > CACHE_MAX_ENTRIES) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) {
+        this.cache.delete(oldest);
+      }
+    }
+    return result;
+  }
+
+  private async computeHeatmapData(
+    query: HeatmapQuery,
     userId?: number,
   ): Promise<HeatmapData> {
     this.logger.log("Generating heatmap data with query:", query);
@@ -61,7 +100,7 @@ export class HeatmapService {
         }
         return offer.district ?? offer.city;
       })(),
-      images: offer.images,
+      images: (offer.images ?? []).slice(0, MAX_IMAGES_PER_POINT),
       link: offer.link,
     }));
 

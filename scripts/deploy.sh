@@ -91,8 +91,8 @@ if [ ! -z "$INGRESS_IP" ]; then
     echo ""
     echo -e "${GREEN}Backend API is available at: https://$INGRESS_IP${NC}"
     if [ "$ENVIRONMENT" == "production" ]; then
-        echo -e "${GREEN}Production URL: https://api.mieszkaniownik.wsparcie.dev${NC}"
-        echo -e "${GREEN}API Docs: https://api.mieszkaniownik.wsparcie.dev/api${NC}"
+        echo -e "${GREEN}Production URL: https://mieszkaniownik.ksztabert.eu${NC}"
+        echo -e "${GREEN}API Docs: https://mieszkaniownik.ksztabert.eu/api${NC}"
     fi
 fi
 

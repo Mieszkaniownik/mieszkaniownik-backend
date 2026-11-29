@@ -1,11 +1,7 @@
 name: Deploy Backend to Production
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - "v*"
+  # Disabled: the old GKE production deploy. Production runs on Coolify through the deploy repo. Manual run only.
   workflow_dispatch:
 
 env:
@@ -109,7 +105,7 @@ jobs:
           if [ "${{ job.status }}" == "success" ]; then
             echo "Backend deployment successful to production!"
             echo "Version: ${{ steps.version.outputs.VERSION }}"
-            echo "URL: https://api.mieszkaniownik.wsparcie.dev"
+            echo "URL: https://mieszkaniownik.ksztabert.eu"
           else
             echo "Backend deployment failed!"
           fi

@@ -17,12 +17,12 @@ if [ "$ENVIRONMENT" == "production" ]; then
     CLUSTER_NAME="mieszkaniownik-backend-cluster"
     CLUSTER_ZONE="europe-west3-a"
     NAMESPACE="production"
-    DOMAIN="api.mieszkaniownik.wsparcie.dev"
+    DOMAIN="mieszkaniownik.ksztabert.eu"
 else
     CLUSTER_NAME="mieszkaniownik-backend-cluster"
     CLUSTER_ZONE="europe-west3-a"
     NAMESPACE="development"
-    DOMAIN="api-dev.mieszkaniownik.wsparcie.dev"
+    DOMAIN="dev-mieszkaniownik.ksztabert.eu"
 fi
 
 echo -e "${YELLOW}Connecting to GKE cluster: $CLUSTER_NAME${NC}"
@@ -74,8 +74,6 @@ metadata:
 data:
   NODE_ENV: "$ENVIRONMENT"
   PORT: "3000"
-  API_PREFIX: "api"
-  API_VERSION: "v1"
   LOG_LEVEL: "info"
   LOG_FORMAT: "json"
   ENABLE_SWAGGER: "true"
@@ -133,7 +131,7 @@ if [ ${#SECRETS_TO_CREATE[@]} -gt 0 ]; then
             --from-literal=JWT_SECRET="$JWT_SECRET" \
             --from-literal=GOOGLE_CLIENT_ID="REPLACE_ME.apps.googleusercontent.com" \
             --from-literal=GOOGLE_CLIENT_SECRET="REPLACE_ME" \
-            --from-literal=GOOGLE_CALLBACK_URL="https://${DOMAIN}/api/v1/auth/google/callback" \
+            --from-literal=GOOGLE_CALLBACK_URL="https://${DOMAIN}/auth/google/callback" \
             -n $NAMESPACE
         echo -e "${YELLOW}Created app-secrets with generated JWT (NEEDS UPDATE for Google OAuth!)${NC}"
     fi

@@ -69,7 +69,7 @@ export class HeatmapController {
           minViews: 0,
           totalOffers: 0,
         },
-        error: error instanceof Error ? error.message : "Unknown error",
+        error: "Failed to generate heatmap data",
       };
     }
   }
@@ -125,7 +125,7 @@ export class HeatmapController {
           minViews: 0,
           totalOffers: 0,
         },
-        error: error instanceof Error ? error.message : "Unknown error",
+        error: "Failed to generate user matches",
       };
     }
   }
@@ -145,7 +145,7 @@ export class HeatmapController {
   })
   async getHeatmapStats(@Req() request?: UserRequest) {
     try {
-      const userId = request?.user.id;
+      const userId = (request?.user as { id?: number } | undefined)?.id;
       const stats = await this.heatmapService.getHeatmapStats(userId);
       return {
         success: true,
@@ -155,7 +155,7 @@ export class HeatmapController {
       this.logger.error("Error getting heatmap stats:", error);
       return {
         success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
+        error: "Failed to get heatmap stats",
       };
     }
   }

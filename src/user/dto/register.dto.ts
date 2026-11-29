@@ -1,65 +1,45 @@
-import { Role } from "@prisma/client";
+import { Transform } from "class-transformer";
 import {
   IsEmail,
-  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   Validate,
 } from "class-validator";
 
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
-import { NicePassword } from "../../validators/password.validator";
+import {
+  NicePasswordConstraint,
+  USERNAME_MESSAGE,
+  USERNAME_PATTERN,
+} from "../../validators/password.validator";
 
 export class RegisterDto {
   @ApiProperty()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === "string" ? value.trim().toLowerCase() : value,
+  )
   @IsEmail()
   @IsString()
   @MaxLength(255)
   @IsNotEmpty()
   email: string;
 
-  @Validate(NicePassword)
+  @Validate(NicePasswordConstraint)
   @ApiProperty()
   @IsString()
-  @MaxLength(255)
+  @MaxLength(72)
   @IsOptional()
   password: string;
 
-  @ApiPropertyOptional()
   @IsOptional()
-  @IsEnum(Role)
-  role?: Role;
-
-  @IsOptional()
-  @MaxLength(255)
+  @Matches(USERNAME_PATTERN, { message: USERNAME_MESSAGE })
   @IsString()
   @ApiPropertyOptional()
   username?: string;
-
-  @IsOptional()
-  @MaxLength(50)
-  @IsString()
-  @ApiPropertyOptional()
-  name?: string;
-
-  @IsString()
-  @IsOptional()
-  @ApiPropertyOptional()
-  surname?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(25)
-  phone?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  city?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

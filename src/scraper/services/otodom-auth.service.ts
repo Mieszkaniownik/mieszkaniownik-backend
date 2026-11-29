@@ -1,10 +1,18 @@
 import Redis from "ioredis";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import path from "node:path";
 import * as puppeteer from "puppeteer";
 import type { Browser, Cookie, Page } from "puppeteer";
 
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+
+import { resolveChromiumExecutable } from "./chromium-executable";
+import { refreshCognitoTokens } from "./otodom-cognito";
+import {
+  IMPORTED_SESSION_MAX_TTL_MS,
+  parseImportedCookies,
+} from "./otodom-cookie-import";
 
 export interface OtodomAuthCookies {
   cookies: Cookie[];
@@ -12,11 +20,23 @@ export interface OtodomAuthCookies {
   sessionId?: string;
 }
 
+export interface OtodomTokens {
+  accessToken: string;
+  idToken: string;
+  expiresAt: number;
+}
+
 @Injectable()
 export class OtodomAuthService implements OnModuleInit {
   private readonly logger = new Logger(OtodomAuthService.name);
   private readonly REDIS_KEY = "otodom:auth:cookies";
   private readonly REDIS_SESSION_KEY = "otodom:auth:session";
+  private readonly REDIS_TOKENS_KEY = "otodom:auth:tokens";
+  private readonly LOGIN_COOLDOWN_MS = 5 * 60 * 1000;
+  private readonly LOGIN_COOLDOWN_MAX_MS = 6 * 60 * 60 * 1000;
+  private readonly DEBUG_SNAPSHOTS_TO_KEEP = 20;
+  private loginCooldownUntil = 0;
+  private consecutiveLoginFailures = 0;
   private readonly COOKIE_TTL = 24 * 60 * 60;
   private isAuthenticating = false;
   private authenticationPromise: Promise<OtodomAuthCookies | null> | null =
@@ -31,7 +51,7 @@ export class OtodomAuthService implements OnModuleInit {
     });
   }
 
-  async onModuleInit() {
+  onModuleInit(): void {
     if (!this.isAuthConfigured()) {
       this.logger.warn(
         "Otodom authentication is NOT configured. Set OTODOM_EMAIL and OTODOM_PASSWORD environment variables to enable.",
@@ -49,6 +69,10 @@ export class OtodomAuthService implements OnModuleInit {
       `Using email: ${process.env.OTODOM_EMAIL?.slice(0, 3) ?? "unknown"}***@${process.env.OTODOM_EMAIL?.split("@")[1] ?? "unknown"}`,
     );
 
+    void this.authenticateInBackground();
+  }
+
+  private async authenticateInBackground(): Promise<void> {
     try {
       const auth = await this.ensureAuthenticated();
       if (auth === null) {
@@ -87,6 +111,11 @@ export class OtodomAuthService implements OnModuleInit {
   }
 
   async ensureAuthenticated(): Promise<OtodomAuthCookies | null> {
+    const cachedSession = await this.getCachedAuth();
+    if (cachedSession !== null && this.isAuthValid(cachedSession)) {
+      return cachedSession;
+    }
+
     if (!this.isAuthConfigured()) {
       this.logger.debug("Otodom auth not configured, skipping authentication");
       return null;
@@ -95,6 +124,12 @@ export class OtodomAuthService implements OnModuleInit {
     if (this.isAuthenticating && this.authenticationPromise !== null) {
       this.logger.debug("Authentication in progress, waiting...");
       return this.authenticationPromise;
+    }
+
+    if (Date.now() < this.loginCooldownUntil) {
+      this.logger.debug("Otodom login cooldown active, skipping login attempt");
+      const cached = await this.getCachedAuth();
+      return cached !== null && this.isAuthValid(cached) ? cached : null;
     }
 
     try {
@@ -110,7 +145,18 @@ export class OtodomAuthService implements OnModuleInit {
 
       const auth = await this.authenticationPromise;
 
-      if (auth !== null) {
+      if (auth === null) {
+        this.consecutiveLoginFailures += 1;
+        const cooldown = Math.min(
+          this.LOGIN_COOLDOWN_MS * 2 ** (this.consecutiveLoginFailures - 1),
+          this.LOGIN_COOLDOWN_MAX_MS,
+        );
+        this.loginCooldownUntil = Date.now() + cooldown;
+        this.logger.warn(
+          `Otodom login failed (${String(this.consecutiveLoginFailures)} in a row); pausing login attempts for ${String(Math.round(cooldown / 60_000))} min. Import a browser session from the admin panel to skip the login.`,
+        );
+      } else {
+        this.consecutiveLoginFailures = 0;
         await this.cacheAuth(auth);
       }
 
@@ -132,9 +178,10 @@ export class OtodomAuthService implements OnModuleInit {
     try {
       this.logger.log("Starting Otodom login process...");
 
+      const executablePath = resolveChromiumExecutable();
       browser = await puppeteer.launch({
         headless: true,
-        executablePath: "/usr/bin/chromium",
+        ...(executablePath === undefined ? {} : { executablePath }),
         ignoreDefaultArgs: [
           "--enable-automation",
           "--enable-blink-features=IdleDetection",
@@ -143,15 +190,12 @@ export class OtodomAuthService implements OnModuleInit {
           "--no-sandbox",
           "--disable-setuid-sandbox",
           "--disable-gpu",
-          "--disable-web-security",
           "--window-size=1920,1080",
           "--disable-blink-features=AutomationControlled",
           "--disable-dev-shm-usage",
           "--disable-breakpad",
           "--disable-crash-reporter",
           "--crash-dumps-dir=/tmp",
-          "--single-process",
-          "--no-zygote",
           "--enable-crashpad=false",
         ],
       });
@@ -262,7 +306,7 @@ export class OtodomAuthService implements OnModuleInit {
 
         this.logger.log("Login form found, entering credentials...");
 
-        await page.click(emailSelector, { clickCount: 3 });
+        await page.click(emailSelector);
         const email = process.env.OTODOM_EMAIL ?? "";
         await page.type(emailSelector, email, {
           delay: 100,
@@ -279,7 +323,7 @@ export class OtodomAuthService implements OnModuleInit {
           await page.waitForSelector(passwordSelector, { timeout: 5000 });
         }
 
-        await page.click(passwordSelector, { clickCount: 3 });
+        await page.click(passwordSelector);
         const password = process.env.OTODOM_PASSWORD ?? "";
         await page.type(passwordSelector, password, {
           delay: 100,
@@ -310,15 +354,24 @@ export class OtodomAuthService implements OnModuleInit {
           this.logger.debug("Could not capture before-login screenshot");
         }
 
-        await Promise.all([
-          page.waitForNavigation({
-            waitUntil: "networkidle2",
-            timeout: 45_000,
-          }),
-          page.click(submitSelector),
-        ]);
+        await page.click(submitSelector);
 
-        await new Promise((resolve) => setTimeout(resolve, 5000));
+        const leftLoginHost = await page
+          .waitForFunction(() => location.hostname !== "login.otodom.pl", {
+            timeout: 45_000,
+            polling: 500,
+          })
+          .then(() => true)
+          .catch(() => false);
+
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await this.saveDebugSnapshot(page, "after-submit");
+
+        if (!leftLoginHost) {
+          throw new Error(
+            `Login failed: still on ${page.url()} 45s after submission`,
+          );
+        }
 
         const currentUrl = page.url();
         this.logger.log(`After login, current URL: ${currentUrl}`);
@@ -391,35 +444,7 @@ export class OtodomAuthService implements OnModuleInit {
           `Error during login form interaction: ${error instanceof Error ? error.message : "Unknown error"}`,
         );
 
-        try {
-          const screenshot = await page.screenshot({ encoding: "base64" });
-          this.logger.debug(
-            `Login page screenshot captured (${String(screenshot.length)} chars)`,
-          );
-
-          const htmlContent = await page.content();
-          const debugDirectory = path.join(process.cwd(), "debug");
-
-          if (!fs.existsSync(debugDirectory)) {
-            fs.mkdirSync(debugDirectory, { recursive: true });
-          }
-
-          const timestamp = new Date().toISOString().replaceAll(/[:.]/g, "-");
-          fs.writeFileSync(
-            path.join(debugDirectory, `otodom-login-${timestamp}.html`),
-            htmlContent,
-          );
-          fs.writeFileSync(
-            path.join(debugDirectory, `otodom-login-${timestamp}.png`),
-            Buffer.from(screenshot, "base64"),
-          );
-
-          this.logger.debug(
-            `Debug files saved to ${debugDirectory}/otodom-login-${timestamp}.*`,
-          );
-        } catch {
-          this.logger.debug("Could not capture screenshot or HTML");
-        }
+        await this.saveDebugSnapshot(page, "error");
 
         throw error;
       }
@@ -454,11 +479,11 @@ export class OtodomAuthService implements OnModuleInit {
 
   private async cacheAuth(auth: OtodomAuthCookies): Promise<void> {
     try {
-      await this.redis.setex(
-        this.REDIS_KEY,
-        this.COOKIE_TTL,
-        JSON.stringify(auth),
+      const ttlSeconds = Math.max(
+        60,
+        Math.ceil((auth.expiresAt - Date.now()) / 1000),
       );
+      await this.redis.setex(this.REDIS_KEY, ttlSeconds, JSON.stringify(auth));
       this.logger.log("Cached Otodom authentication in Redis");
     } catch (error) {
       this.logger.warn(
@@ -469,6 +494,47 @@ export class OtodomAuthService implements OnModuleInit {
 
   private isAuthValid(auth: OtodomAuthCookies): boolean {
     return auth.expiresAt > Date.now();
+  }
+
+  private async saveDebugSnapshot(page: Page, label: string): Promise<void> {
+    try {
+      const debugDirectory =
+        process.env.OTODOM_DEBUG_DIR ?? path.join(os.tmpdir(), "otodom-debug");
+      fs.mkdirSync(debugDirectory, { recursive: true });
+
+      const timestamp = new Date().toISOString().replaceAll(/[:.]/g, "-");
+      const base = path.join(
+        debugDirectory,
+        `otodom-login-${label}-${timestamp}`,
+      );
+
+      const screenshot = await page.screenshot({ type: "png" });
+      fs.writeFileSync(`${base}.png`, screenshot);
+      fs.writeFileSync(`${base}.html`, await page.content());
+      this.pruneDebugSnapshots(debugDirectory);
+
+      this.logger.warn(
+        `Otodom login snapshot (${label}) at ${page.url()} saved to ${base}.{png,html}`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not save Otodom login snapshot (${label}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private pruneDebugSnapshots(debugDirectory: string): void {
+    const files = fs
+      .readdirSync(debugDirectory)
+      .filter((name) => name.startsWith("otodom-login-"))
+      .map((name) => {
+        const fullPath = path.join(debugDirectory, name);
+        return { fullPath, mtime: fs.statSync(fullPath).mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const { fullPath } of files.slice(this.DEBUG_SNAPSHOTS_TO_KEEP * 2)) {
+      fs.rmSync(fullPath, { force: true });
+    }
   }
 
   async applyCookiesToPage(page: Page): Promise<boolean> {
@@ -505,16 +571,185 @@ export class OtodomAuthService implements OnModuleInit {
     }
   }
 
+  async getCachedCookies(): Promise<Cookie[] | null> {
+    try {
+      const auth = await this.getCachedAuth();
+      if (auth === null || !this.isAuthValid(auth)) {
+        return null;
+      }
+      return auth.cookies;
+    } catch {
+      return null;
+    }
+  }
+
+  async getAccessTokens(): Promise<{
+    accessToken: string;
+    idToken: string;
+  } | null> {
+    const cached = await this.getCachedTokens();
+    if (cached !== null && cached.expiresAt > Date.now() + 60_000) {
+      return { accessToken: cached.accessToken, idToken: cached.idToken };
+    }
+
+    const auth = await this.getCachedAuth();
+    const envRefreshToken = process.env.OTODOM_REFRESH_TOKEN;
+
+    let refreshToken: string | undefined;
+    if (envRefreshToken !== undefined && envRefreshToken !== "") {
+      refreshToken = envRefreshToken;
+    } else {
+      if (auth === null || !this.isAuthValid(auth)) {
+        this.logger.debug("No cached Otodom session; skipping token refresh");
+        return null;
+      }
+      refreshToken = auth.cookies.find(
+        (cookie) => cookie.name === "refresh_token",
+      )?.value;
+    }
+
+    if (refreshToken === undefined || refreshToken === "") {
+      this.logger.debug(
+        "No Otodom refresh_token available; cannot refresh access token",
+      );
+      return null;
+    }
+
+    const refreshed = await refreshCognitoTokens(refreshToken);
+    if (refreshed === null) {
+      this.logger.debug("Otodom Cognito token refresh failed");
+      return null;
+    }
+
+    if (
+      refreshed.refreshToken !== undefined &&
+      refreshed.refreshToken !== refreshToken
+    ) {
+      if (auth === null) {
+        this.logger.warn(
+          "Otodom rotated the refresh token; update OTODOM_REFRESH_TOKEN with the new value",
+        );
+      } else {
+        await this.persistRotatedRefreshToken(auth, refreshed.refreshToken);
+      }
+    }
+
+    const expiresAt = Date.now() + refreshed.expiresIn * 1000;
+    await this.cacheTokens({
+      accessToken: refreshed.accessToken,
+      idToken: refreshed.idToken,
+      expiresAt,
+    });
+
+    this.logger.debug(
+      `Otodom access token refreshed (expires in ${String(refreshed.expiresIn)}s)`,
+    );
+
+    return { accessToken: refreshed.accessToken, idToken: refreshed.idToken };
+  }
+
+  private async getCachedTokens(): Promise<OtodomTokens | null> {
+    try {
+      const raw = await this.redis.get(this.REDIS_TOKENS_KEY);
+      if (raw === null || raw === "") {
+        return null;
+      }
+      return JSON.parse(raw) as OtodomTokens;
+    } catch (error) {
+      this.logger.warn(
+        `Error reading cached tokens: ${error instanceof Error ? error.message : "Unknown error"}`,
+      );
+      return null;
+    }
+  }
+
+  private async cacheTokens(tokens: OtodomTokens): Promise<void> {
+    try {
+      const ttl = Math.max(
+        60,
+        Math.floor((tokens.expiresAt - Date.now()) / 1000),
+      );
+      await this.redis.setex(
+        this.REDIS_TOKENS_KEY,
+        ttl,
+        JSON.stringify(tokens),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Error caching tokens: ${error instanceof Error ? error.message : "Unknown error"}`,
+      );
+    }
+  }
+
+  private async persistRotatedRefreshToken(
+    auth: OtodomAuthCookies,
+    newRefreshToken: string,
+  ): Promise<void> {
+    const cookies = auth.cookies.map((cookie) =>
+      cookie.name === "refresh_token"
+        ? { ...cookie, value: newRefreshToken }
+        : cookie,
+    );
+    await this.cacheAuth({ ...auth, cookies });
+    this.logger.log("Persisted rotated Otodom refresh token");
+  }
+
   async clearAuth(): Promise<void> {
     try {
       await this.redis.del(this.REDIS_KEY);
       await this.redis.del(this.REDIS_SESSION_KEY);
+      await this.redis.del(this.REDIS_TOKENS_KEY);
       this.logger.log("Cleared cached Otodom authentication");
     } catch (error) {
       this.logger.warn(
         `Error clearing auth: ${error instanceof Error ? error.message : "Unknown error"}`,
       );
     }
+  }
+
+  async importCookies(input: unknown): Promise<{
+    cookieCount: number;
+    hasRefreshToken: boolean;
+    expiresAt: number;
+  }> {
+    const cookies = parseImportedCookies(input);
+    if (cookies.length === 0) {
+      throw new Error("No otodom.pl cookies found in the import");
+    }
+
+    const now = Date.now();
+    const maxCookieExpiry = Math.max(
+      0,
+      ...cookies.map((cookie) =>
+        cookie.expires > 0 ? cookie.expires * 1000 : 0,
+      ),
+    );
+    const cap = now + IMPORTED_SESSION_MAX_TTL_MS;
+    const expiresAt =
+      maxCookieExpiry > now ? Math.min(maxCookieExpiry, cap) : cap;
+
+    const sessionCookie = cookies.find(
+      (c) =>
+        c.name.toLowerCase().includes("session") ||
+        c.name.toLowerCase().includes("auth") ||
+        c.name.toLowerCase().includes("token"),
+    );
+
+    await this.redis.del(this.REDIS_TOKENS_KEY);
+    await this.cacheAuth({
+      cookies,
+      expiresAt,
+      sessionId: sessionCookie?.value,
+    });
+    this.loginCooldownUntil = 0;
+    this.consecutiveLoginFailures = 0;
+
+    const hasRefreshToken = cookies.some((c) => c.name === "refresh_token");
+    this.logger.log(
+      `Imported ${String(cookies.length)} Otodom cookies (refresh_token: ${hasRefreshToken ? "yes" : "no"}), valid until ${new Date(expiresAt).toISOString()}`,
+    );
+
+    return { cookieCount: cookies.length, hasRefreshToken, expiresAt };
   }
 
   async forceReauth(): Promise<OtodomAuthCookies | null> {
@@ -529,19 +764,14 @@ export class OtodomAuthService implements OnModuleInit {
     cookieCount?: number;
   }> {
     const configured = this.isAuthConfigured();
-
-    if (!configured) {
-      return { configured: false, authenticated: false };
-    }
-
     const auth = await this.getCachedAuth();
 
     if (auth === null || !this.isAuthValid(auth)) {
-      return { configured: true, authenticated: false };
+      return { configured, authenticated: false };
     }
 
     return {
-      configured: true,
+      configured,
       authenticated: true,
       expiresAt: auth.expiresAt,
       cookieCount: auth.cookies.length,
