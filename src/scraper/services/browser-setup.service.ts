@@ -3,6 +3,7 @@ import type { Browser, Page } from "puppeteer";
 
 import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 
+import { resolveChromiumExecutable } from "./chromium-executable";
 import { OtodomAuthService } from "./otodom-auth.service";
 
 @Injectable()
@@ -21,6 +22,7 @@ export class BrowserSetupService implements OnModuleDestroy {
   private readonly MAX_OTODOM_BROWSERS = 1;
   private olxBrowserQueue: (() => void)[] = [];
   private otodomBrowserQueue: (() => void)[] = [];
+  private launching = { olx: 0, otodom: 0 };
   private readonly BROWSER_CLOSE_TIMEOUT = 5000;
   private cleanupInProgress = false;
   private monitoringInterval: NodeJS.Timeout | null = null;
@@ -131,19 +133,23 @@ export class BrowserSetupService implements OnModuleDestroy {
       : this.olxBrowserQueue;
     const poolName = forOtodom ? "Otodom" : "OLX";
 
-    while (activeBrowsers.size >= maxBrowsers) {
+    const pool = forOtodom ? "otodom" : "olx";
+
+    while (activeBrowsers.size + this.launching[pool] >= maxBrowsers) {
       this.logger.log(
-        `${poolName} browser limit reached (${String(activeBrowsers.size)}/${String(maxBrowsers)}). Waiting...`,
+        `${poolName} browser limit reached (${String(activeBrowsers.size + this.launching[pool])}/${String(maxBrowsers)}). Waiting...`,
       );
       await new Promise<void>((resolve) => {
         browserQueue.push(resolve);
       });
     }
 
+    this.launching[pool] += 1;
     try {
+      const executablePath = resolveChromiumExecutable();
       const browser = await puppeteer.launch({
         headless: true,
-        executablePath: "/usr/bin/chromium",
+        ...(executablePath === undefined ? {} : { executablePath }),
         ignoreDefaultArgs: [
           "--enable-automation",
           "--enable-blink-features=IdleDetection",
@@ -152,7 +158,6 @@ export class BrowserSetupService implements OnModuleDestroy {
           "--no-sandbox",
           "--disable-setuid-sandbox",
           "--disable-gpu",
-          "--disable-web-security",
           "--disable-features=VizDisplayCompositor",
           "--window-size=1920,1080",
           "--disable-blink-features=AutomationControlled",
@@ -165,8 +170,6 @@ export class BrowserSetupService implements OnModuleDestroy {
 
           "--disable-dev-shm-usage",
           "--disable-software-rasterizer",
-          "--single-process",
-          "--no-zygote",
           "--disable-accelerated-2d-canvas",
           "--memory-pressure-off",
           "--disable-notifications",
@@ -209,6 +212,9 @@ export class BrowserSetupService implements OnModuleDestroy {
         `Failed to create browser: ${error instanceof Error ? error.message : String(error)}`,
       );
       throw error;
+    } finally {
+      this.launching[pool] -= 1;
+      this.processQueue(forOtodom);
     }
   }
 
@@ -221,7 +227,11 @@ export class BrowserSetupService implements OnModuleDestroy {
       ? this.otodomBrowserQueue
       : this.olxBrowserQueue;
 
-    if (browserQueue.length > 0 && activeBrowsers.size < maxBrowsers) {
+    const pool = forOtodom ? "otodom" : "olx";
+    if (
+      browserQueue.length > 0 &&
+      activeBrowsers.size + this.launching[pool] < maxBrowsers
+    ) {
       const next = browserQueue.shift();
       if (next !== undefined) {
         next();

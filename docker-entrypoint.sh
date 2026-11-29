@@ -20,7 +20,7 @@ echo "Redis is up"
 echo "Running database migrations..."
 npx prisma migrate deploy
 
-if [ "$RUN_SEED" = "true" ] || [ "$NODE_ENV" = "development" ]; then
+if [ "$RUN_SEED" = "true" ] && [ "$NODE_ENV" != "production" ]; then
   echo "Seeding database..."
   npx prisma db seed || echo "Seeding failed or already seeded"
 fi

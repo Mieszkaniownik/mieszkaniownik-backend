@@ -1,11 +1,23 @@
-import { Controller, Get } from "@nestjs/common";
-import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Controller, Get, UseGuards } from "@nestjs/common";
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from "@nestjs/swagger";
 
+import { AuthGuard } from "../../auth/auth.guard";
+import { Roles } from "../../auth/roles/role.decorator";
+import { RoleGuard } from "../../auth/roles/role.guard";
+import { Role } from "../../generated/prisma/client";
 import { EmailService } from "../services/email.service";
 import { OAuthRefreshService } from "../services/oauth-refresh.service";
 
 @ApiTags("health")
+@ApiBearerAuth("access-token")
 @Controller("health/email")
+@UseGuards(AuthGuard, RoleGuard)
+@Roles(Role.ADMIN)
 export class EmailHealthController {
   constructor(
     private readonly emailService: EmailService,

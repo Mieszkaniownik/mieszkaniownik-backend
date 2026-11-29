@@ -7,6 +7,11 @@ import { Test } from "@nestjs/testing";
 
 import { AppModule } from "./../src/app.module";
 
+jest.mock("puppeteer", () => ({ launch: jest.fn() }));
+
+process.env.DISCORD_BOT_TOKEN = "";
+process.env.SCRAPER_ENABLED = "false";
+
 describe("AppController (e2e)", () => {
   let app: INestApplication<App>;
 

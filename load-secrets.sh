@@ -16,8 +16,7 @@ echo "Fetching all production secrets..."
 JWT_SECRET=$(get_secret "jwt-secret-prod")
 GOOGLE_CLIENT_ID=$(get_secret "google-client-id-prod")
 GOOGLE_CLIENT_SECRET=$(get_secret "google-client-secret-prod")
-GOOGLE_AI_API_KEY=$(get_secret "google-ai-api-key-prod")
-GOOGLE_MAPS_API_KEY=$(get_secret "google-maps-api-key-backend-prod")
+GROQ_API_KEY=$(get_secret "groq-api-key-prod")
 
 EMAIL_OAUTH_USER=$(get_secret "email-oauth-user-prod")
 EMAIL_OAUTH_CLIENT_ID=$(get_secret "email-oauth-client-id-prod")
@@ -34,8 +33,7 @@ kubectl set env deployment/$DEPLOYMENT -n $NAMESPACE \
   JWT_SECRET="$JWT_SECRET" \
   GOOGLE_CLIENT_ID="$GOOGLE_CLIENT_ID" \
   GOOGLE_CLIENT_SECRET="$GOOGLE_CLIENT_SECRET" \
-  GOOGLE_AI_API_KEY="$GOOGLE_AI_API_KEY" \
-  GOOGLE_MAPS_API_KEY="$GOOGLE_MAPS_API_KEY" \
+  GROQ_API_KEY="$GROQ_API_KEY" \
   EMAIL_OAUTH_USER="$EMAIL_OAUTH_USER" \
   EMAIL_OAUTH_CLIENT_ID="$EMAIL_OAUTH_CLIENT_ID" \
   EMAIL_OAUTH_CLIENT_SECRET="$EMAIL_OAUTH_CLIENT_SECRET" \

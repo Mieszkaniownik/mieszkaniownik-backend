@@ -4,7 +4,13 @@ import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable, Logger } from "@nestjs/common";
 
 import { BrowserSetupService } from "./browser-setup.service";
-import { OtodomAuthService } from "./otodom-auth.service";
+import {
+  backlogAllowance,
+  offerJobId,
+  queuedJobs,
+} from "./queue-backpressure";
+import type { DiscoveryResult } from "./scraper-discovery.service";
+import { ScraperDiscoveryService } from "./scraper-discovery.service";
 
 export enum SortOrder {
   NEWEST = "created_at:desc",
@@ -19,20 +25,13 @@ export class ScraperThreadManagerService {
   private readonly olxBaseUrl = "https://www.olx.pl";
   private readonly otodomBaseUrl = "https://www.otodom.pl";
 
-  private readonly userAgents = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edge/116.0.1938.69",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/117.0",
-  ];
-
   constructor(
     @InjectQueue("olx-existing") private readonly olxExistingQueue: Queue,
     @InjectQueue("otodom-existing") private readonly otodomExistingQueue: Queue,
     @InjectQueue("olx-new") private readonly olxNewQueue: Queue,
     @InjectQueue("otodom-new") private readonly otodomNewQueue: Queue,
-    private readonly otodomAuth: OtodomAuthService,
     private readonly browserSetup: BrowserSetupService,
+    private readonly discovery: ScraperDiscoveryService,
   ) {}
 
   public async startExistingOffersWorkers(): Promise<void> {
@@ -57,6 +56,121 @@ export class ScraperThreadManagerService {
     await Promise.allSettled([olxNewPromise, otodomNewPromise]);
   }
 
+  private async discoverOlxPage(
+    pageNumber: number,
+    sortOrder: string,
+  ): Promise<DiscoveryResult> {
+    if (this.discovery.getMode() === "http") {
+      const result = await this.discovery.discoverOlxRentalPage(
+        pageNumber,
+        sortOrder,
+      );
+      if (result !== null) {
+        this.logger.log(
+          `OLX: HTTP discovery page ${String(pageNumber)} -> ${String(result.offers.length)} offers`,
+        );
+        return result;
+      }
+      this.logger.warn(
+        `OLX: HTTP discovery failed for page ${String(pageNumber)}; falling back to browser`,
+      );
+    }
+
+    const url = `${this.olxBaseUrl}/nieruchomosci/mieszkania/wynajem/?search[order]=${sortOrder}&page=${String(pageNumber)}`;
+    return this.browserSetup.scrapeWithBrowser<DiscoveryResult>(
+      url,
+      false,
+      async (page) => {
+        await page
+          .waitForSelector('[data-cy="listing-grid"]', { timeout: 10_000 })
+          .catch(() => {
+            this.logger.warn(
+              `OLX page ${String(pageNumber)}: listing-grid not found`,
+            );
+          });
+
+        const offers = await page.evaluate(() => {
+          const links = [...document.querySelectorAll('a[href*="/d/oferta/"]')];
+          const uniqueUrls = new Set<string>();
+          for (const a of links) {
+            const href = (a as HTMLAnchorElement).href;
+            if (href.includes("olx.pl/d/oferta/")) {
+              uniqueUrls.add(href);
+            }
+          }
+          return [...uniqueUrls];
+        });
+
+        const hasNextPage = await page.evaluate(() => {
+          return (
+            document.querySelector('[data-testid="pagination-forward"]') !==
+              null ||
+            document.querySelector('[aria-label="następna strona"]') !== null
+          );
+        });
+
+        return { offers, hasNextPage };
+      },
+    );
+  }
+
+  private async discoverOtodomPage(
+    pageNumber: number,
+  ): Promise<DiscoveryResult> {
+    if (this.discovery.getMode() === "http") {
+      const result = await this.discovery.discoverOtodomRentalPage(pageNumber);
+      if (result !== null) {
+        this.logger.log(
+          `Otodom: HTTP discovery page ${String(pageNumber)} -> ${String(result.offers.length)} offers`,
+        );
+        return result;
+      }
+      this.logger.warn(
+        `Otodom: HTTP discovery failed for page ${String(pageNumber)}; falling back to browser`,
+      );
+    }
+
+    const url = `${this.otodomBaseUrl}/pl/wyniki/wynajem/mieszkanie/cala-polska?ownerTypeSingleSelect=ALL&by=LATEST&direction=DESC&page=${String(pageNumber)}&limit=72`;
+    return this.browserSetup.scrapeWithBrowser<DiscoveryResult>(
+      url,
+      true,
+      async (page) => {
+        await page
+          .waitForSelector('[data-cy="search.listing"]', { timeout: 15_000 })
+          .catch(() => {
+            this.logger.warn(
+              `Otodom page ${String(pageNumber)}: search.listing not found`,
+            );
+          });
+
+        const offers = await page.evaluate(() => {
+          const links = [
+            ...document.querySelectorAll('a[href*="/pl/oferta/"]'),
+          ];
+          const uniqueUrls = new Set<string>();
+          for (const a of links) {
+            const href = (a as HTMLAnchorElement).href;
+            if (href.includes("otodom.pl/pl/oferta/")) {
+              uniqueUrls.add(href);
+            }
+          }
+          return [...uniqueUrls];
+        });
+
+        const hasNextPage = await page.evaluate(() => {
+          return (
+            document.querySelector('[data-cy="pagination.next-page"]') !==
+              null ||
+            document.querySelector('[aria-label="następna strona"]') !== null ||
+            document.querySelector('[aria-label="Next page"]') !== null
+          );
+        });
+
+        return { offers, hasNextPage };
+      },
+    );
+  }
+
   private async runEnhancedOlxWorker(isNewOffersOnly: boolean): Promise<void> {
     const workerType = isNewOffersOnly ? "NEW" : "EXISTING";
     this.logger.log(`Starting OLX worker for ${workerType} offers`);
@@ -68,60 +182,31 @@ export class ScraperThreadManagerService {
 
     while (hasMore && pageNumber <= 10) {
       try {
-        const url = `${this.olxBaseUrl}/nieruchomosci/mieszkania/wynajem/?search[order]=${sortOrder}&page=${String(pageNumber)}`;
-
         this.logger.log(`OLX: Fetching page ${String(pageNumber)}`);
 
-        const result = await this.browserSetup.scrapeWithBrowser<{
-          offers: string[];
-          hasNextPage: boolean;
-        }>(url, false, async (page) => {
-          await page
-            .waitForSelector('[data-cy="listing-grid"]', { timeout: 10_000 })
-            .catch(() => {
-              this.logger.warn(
-                `OLX page ${String(pageNumber)}: listing-grid not found`,
-              );
-            });
-
-          // Extract offers directly in browser context
-          const offers = await page.evaluate(() => {
-            const links = [
-              ...document.querySelectorAll('a[href*="/d/oferta/"]'),
-            ];
-            const uniqueUrls = new Set<string>();
-            for (const a of links) {
-              const href = (a as HTMLAnchorElement).href;
-              if (href.includes("olx.pl/d/oferta/")) {
-                uniqueUrls.add(href);
-              }
-            }
-            return [...uniqueUrls];
-          });
-
-          // Check for next page
-          const hasNextPage = await page.evaluate(() => {
-            return (
-              document.querySelector('[data-testid="pagination-forward"]') !==
-                null ||
-              document.querySelector('[aria-label="następna strona"]') !== null
-            );
-          });
-
-          return { offers, hasNextPage };
-        });
+        const result = await this.discoverOlxPage(pageNumber, sortOrder);
 
         if (result.offers.length > 0) {
           this.logger.log(
             `OLX ${workerType} page ${String(pageNumber)} found ${String(result.offers.length)} offers`,
           );
 
-          for (const [index, offerUrl] of result.offers.entries()) {
+          const olxAllowance = backlogAllowance(await queuedJobs(queue));
+          if (olxAllowance < result.offers.length) {
+            this.logger.warn(
+              `OLX ${workerType} queue is full; queueing ${String(olxAllowance)} of ${String(result.offers.length)} links`,
+            );
+          }
+
+          for (const [index, offerUrl] of result.offers
+            .slice(0, olxAllowance)
+            .entries()) {
             queue
               .add(
                 "processOffer",
                 { url: offerUrl, isNew: isNewOffersOnly },
                 {
+                  jobId: offerJobId(offerUrl),
                   priority: isNewOffersOnly ? 1 : 5,
                   attempts: 3,
                   backoff: { type: "exponential", delay: 2000 },
@@ -174,64 +259,31 @@ export class ScraperThreadManagerService {
 
     while (hasMore && pageNumber <= 10) {
       try {
-        const url = `${this.otodomBaseUrl}/pl/wyniki/wynajem/mieszkanie/cala-polska?ownerTypeSingleSelect=ALL&by=LATEST&direction=DESC&page=${String(pageNumber)}&limit=72`;
-
         this.logger.log(`Otodom: Fetching page ${String(pageNumber)}`);
 
-        const result = await this.browserSetup.scrapeWithBrowser<{
-          offers: string[];
-          hasNextPage: boolean;
-        }>(url, true, async (page) => {
-          await page
-            .waitForSelector('[data-cy="search.listing"]', {
-              timeout: 15_000,
-            })
-            .catch(() => {
-              this.logger.warn(
-                `Otodom page ${String(pageNumber)}: search.listing not found`,
-              );
-            });
-
-          // Extract offers directly in browser context
-          const offers = await page.evaluate(() => {
-            const links = [
-              ...document.querySelectorAll('a[href*="/pl/oferta/"]'),
-            ];
-            const uniqueUrls = new Set<string>();
-            for (const a of links) {
-              const href = (a as HTMLAnchorElement).href;
-              if (href.includes("otodom.pl/pl/oferta/")) {
-                uniqueUrls.add(href);
-              }
-            }
-            return [...uniqueUrls];
-          });
-
-          // Check for next page
-          const hasNextPage = await page.evaluate(() => {
-            return (
-              document.querySelector('[data-cy="pagination.next-page"]') !==
-                null ||
-              document.querySelector('[aria-label="następna strona"]') !==
-                null ||
-              document.querySelector('[aria-label="Next page"]') !== null
-            );
-          });
-
-          return { offers, hasNextPage };
-        });
+        const result = await this.discoverOtodomPage(pageNumber);
 
         if (result.offers.length > 0) {
           this.logger.log(
             `Otodom ${workerType} page ${String(pageNumber)} found ${String(result.offers.length)} offers`,
           );
 
-          for (const [index, offerUrl] of result.offers.entries()) {
+          const otodomAllowance = backlogAllowance(await queuedJobs(queue));
+          if (otodomAllowance < result.offers.length) {
+            this.logger.warn(
+              `Otodom ${workerType} queue is full; queueing ${String(otodomAllowance)} of ${String(result.offers.length)} links`,
+            );
+          }
+
+          for (const [index, offerUrl] of result.offers
+            .slice(0, otodomAllowance)
+            .entries()) {
             queue
               .add(
                 "processOffer",
                 { url: offerUrl, isNew: isNewOffersOnly },
                 {
+                  jobId: offerJobId(offerUrl),
                   priority: isNewOffersOnly ? 1 : 5,
                   attempts: 3,
                   backoff: { type: "exponential", delay: 2000 },

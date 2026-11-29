@@ -1,8 +1,9 @@
-import { AlertStatus } from "@prisma/client";
 import { Type } from "class-transformer";
 import { IsEnum, IsInt, IsOptional, IsString, Min } from "class-validator";
 
 import { ApiPropertyOptional } from "@nestjs/swagger";
+
+import { AlertStatus } from "../../generated/prisma/client";
 
 export enum AlertSortBy {
   NEWEST = "newest",

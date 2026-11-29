@@ -1,10 +1,22 @@
-import { Controller, Get } from "@nestjs/common";
-import { ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { Controller, Get, UseGuards } from "@nestjs/common";
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from "@nestjs/swagger";
 
+import { AuthGuard } from "../../auth/auth.guard";
+import { Roles } from "../../auth/roles/role.decorator";
+import { RoleGuard } from "../../auth/roles/role.guard";
+import { Role } from "../../generated/prisma/client";
 import { DiscordService } from "../services/discord.service";
 
 @ApiTags("health")
+@ApiBearerAuth("access-token")
 @Controller("health/discord")
+@UseGuards(AuthGuard, RoleGuard)
+@Roles(Role.ADMIN)
 export class DiscordHealthController {
   constructor(private readonly discordService: DiscordService) {}
 

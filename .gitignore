@@ -30,6 +30,7 @@ lerna-debug.log*
 !.vscode/extensions.json
 
 .env
+.env.bak
 .env.development.local
 .env.test.local
 .env.production.local
@@ -90,3 +91,8 @@ prometheus-data/
 backups/
 *.sql.gz
 *.dump
+
+debug/
+
+# Prisma generated client
+/src/generated

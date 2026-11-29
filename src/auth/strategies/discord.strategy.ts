@@ -1,21 +1,25 @@
 import { Strategy as OAuth2Strategy } from "passport-oauth2";
-import type { VerifyCallback } from "passport-oauth2";
+import type { StateStore, VerifyCallback } from "passport-oauth2";
 
 import { Injectable } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
+
+import { oauthStateStore } from "../oauth-state.store";
 
 interface DiscordProfile {
   id: string;
   username: string;
   email?: string;
   avatar?: string;
-  global_name?: string;
   discriminator: string;
   verified?: boolean;
 }
 
 @Injectable()
-export class DiscordStrategy extends PassportStrategy(OAuth2Strategy, "discord") {
+export class DiscordStrategy extends PassportStrategy(
+  OAuth2Strategy,
+  "discord",
+) {
   constructor() {
     const clientID = process.env.DISCORD_CLIENT_ID;
     const clientSecret = process.env.DISCORD_CLIENT_SECRET;
@@ -40,6 +44,7 @@ export class DiscordStrategy extends PassportStrategy(OAuth2Strategy, "discord")
         process.env.DISCORD_CALLBACK_URL ??
         "http://localhost:5001/auth/discord/callback",
       scope: ["identify", "email"],
+      store: oauthStateStore as unknown as StateStore,
     });
   }
 
@@ -67,29 +72,20 @@ export class DiscordStrategy extends PassportStrategy(OAuth2Strategy, "discord")
       const email = discordProfile.email;
       const avatar = discordProfile.avatar;
 
-      const globalName = discordProfile.global_name;
-      let name: string | undefined;
-      let surname: string | undefined;
-
-      if (globalName !== undefined && globalName !== "") {
-        const nameParts = globalName.split(" ");
-        name = nameParts[0];
-        surname =
-          nameParts.length > 1 ? nameParts.slice(1).join(" ") : undefined;
-      }
-
       const user = {
         discordId: id,
         email: email ?? "",
         username,
-        name,
-        surname,
         avatar,
         accessToken,
         refreshToken,
       };
 
-      if (user.discordId === "" || user.email === "") {
+      if (
+        user.discordId === "" ||
+        user.email === "" ||
+        discordProfile.verified !== true
+      ) {
         done(new Error("Missing required profile information"));
         return;
       }

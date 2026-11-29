@@ -1,12 +1,17 @@
+import { PrismaPg } from "@prisma/adapter-pg";
+import { hash } from "bcrypt";
+
 import {
   NotificationMethod,
   OwnerType,
   PrismaClient,
   Role,
-} from "@prisma/client";
-import { hash } from "bcrypt";
+} from "../src/generated/prisma/client";
 
-const prisma = new PrismaClient();
+const adapter = new PrismaPg({
+  connectionString: process.env.DATABASE_URL ?? "",
+});
+const prisma = new PrismaClient({ adapter });
 
 async function main() {
   await prisma.user.deleteMany();
@@ -21,12 +26,9 @@ async function main() {
     data: {
       email: "crimsonglorye31@nivalust.com",
       username: "admin",
-      name: "Admin",
-      surname: "User",
       password: password,
       role: Role.ADMIN,
       active: true,
-      city: "Wrocław",
     },
   });
 
@@ -34,12 +36,9 @@ async function main() {
     data: {
       email: "yosiah.amorie@dunefee.com",
       username: "jan_kowalski",
-      name: "Jan",
-      surname: "Kowalski",
       password: password,
       role: Role.USER,
       active: true,
-      city: "Toruń",
     },
   });
 
@@ -47,12 +46,9 @@ async function main() {
     data: {
       email: "fegofe8982@inilas.com",
       username: "anna_nowak",
-      name: "Anna",
-      surname: "Nowak",
       password: password,
       role: Role.USER,
       active: true,
-      city: "Kraków",
     },
   });
 
@@ -67,7 +63,7 @@ async function main() {
       maxFootage: 50,
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook: `https://discord.com/api/webhooks/1422932529056579585/qLf_FZTtIito3YX13fc1jSuq825fBJ0GNG0luezh7H3YXZ1uJv6EmzV0LalYkq9kKriS`,
+      discordWebhook: null,
     },
   });
 
@@ -82,8 +78,7 @@ async function main() {
       maxRooms: 10,
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook:
-        "https://discord.com/api/webhooks/1422933162409070706/-JYNyt71tOioHgq73Bh3ia8Fcdr5jpxfNaxYou-yQlfwUtrZf1htM6Nre9rAeBejmBDD", // Replace with real webhook
+      discordWebhook: null, // Replace with real webhook
     },
   });
 
@@ -95,7 +90,7 @@ async function main() {
       maxPrice: 3000,
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook: `https://discord.com/api/webhooks/1422933564223262792/MwCSLG3yj7kJqfgd1rqpUIAk5CuzmyHT6lNWIJaKKgvgMAn9csN8xfdBJlPEKJaODhbU`,
+      discordWebhook: null,
     },
   });
 
@@ -108,7 +103,7 @@ async function main() {
       elevator: true,
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook: `https://discord.com/api/webhooks/1422933906403102862/RQNl7H11lXpQzeAPEzVsoJ6STb2c_OxQdKlXpqgj08uWxkDNRp8MqlpM0UQFyHx6Ruku`,
+      discordWebhook: null,
     },
   });
 
@@ -120,7 +115,7 @@ async function main() {
       keywords: ["w centrum"],
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook: `https://discord.com/api/webhooks/1422934661436538984/qME5ohpKkDzvxIfBiEWx7G7Jh5CdXmzHfLUeeGl5kwVof82wKX8fhzHSmiNihPC4XJKa`,
+      discordWebhook: null,
     },
   });
 
@@ -132,7 +127,7 @@ async function main() {
       keywords: ["balkon", "taras"],
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook: `https://discord.com/api/webhooks/1422938037284896800/LLHZ_kUP_9RaJpL37dKmUy_UtwRREnr1V1cSNju6j2hvKcdMTlVfENRo5aramCfeDjEV`,
+      discordWebhook: null,
     },
   });
 
@@ -144,7 +139,7 @@ async function main() {
       keywords: ["dla studenta", "do uczelni", "w kampusie"],
       notificationMethod: NotificationMethod.BOTH,
       matchesCount: 0,
-      discordWebhook: `https://discord.com/api/webhooks/1422938167106867322/9wnnHt7TNMx7Scvc0LBAtfuV48zuceIBKaJp68Ww9cQdvCaF75xsHJ4dwJzErsCyZKpe`, // Replace with real webhook
+      discordWebhook: null, // Replace with real webhook
     },
   });
 

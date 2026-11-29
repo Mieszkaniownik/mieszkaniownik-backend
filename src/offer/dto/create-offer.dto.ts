@@ -1,4 +1,3 @@
-import { BuildingType, OwnerType, ParkingType } from "@prisma/client";
 import { Type } from "class-transformer";
 import {
   IsArray,
@@ -15,6 +14,12 @@ import {
 } from "class-validator";
 
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+
+import {
+  BuildingType,
+  OwnerType,
+  ParkingType,
+} from "../../generated/prisma/client";
 
 export class CreateOfferDto {
   @ApiProperty({ description: "Unique link to the offer" })

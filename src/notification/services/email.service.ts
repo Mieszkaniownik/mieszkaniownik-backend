@@ -6,6 +6,10 @@ import { Injectable, Logger } from "@nestjs/common";
 import { generateMatchNotificationTemplate } from "../dto/match-notification.template";
 import { OAuthRefreshService } from "./oauth-refresh.service";
 
+function firstNonEmpty(...values: (string | undefined)[]): string | undefined {
+  return values.find((value) => value !== undefined && value !== "");
+}
+
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
@@ -88,13 +92,26 @@ export class EmailService {
           process.env.EMAIL_HOST !== "") ||
         (process.env.SMTP_HOST !== undefined && process.env.SMTP_HOST !== "")
       ) {
-        const host = process.env.EMAIL_HOST ?? process.env.SMTP_HOST;
+        const host = firstNonEmpty(
+          process.env.EMAIL_HOST,
+          process.env.SMTP_HOST,
+        );
         const port = Number.parseInt(
-          process.env.EMAIL_PORT ?? process.env.SMTP_PORT ?? "587",
+          firstNonEmpty(process.env.EMAIL_PORT, process.env.SMTP_PORT, "587") ??
+            "587",
           10,
         );
-        const user = process.env.EMAIL_USER ?? process.env.SMTP_USER;
-        const pass = process.env.EMAIL_PASS ?? process.env.SMTP_PASS;
+        const user = firstNonEmpty(
+          process.env.EMAIL_USER,
+          process.env.SMTP_USER,
+        );
+        const pass = firstNonEmpty(
+          process.env.EMAIL_PASS,
+          process.env.SMTP_PASS,
+        );
+
+        const auth =
+          user !== undefined && user !== "" ? { user, pass } : undefined;
 
         emailConfig = {
           host,
@@ -103,13 +120,10 @@ export class EmailService {
             port === 465 ||
             process.env.EMAIL_SECURE === "true" ||
             process.env.SMTP_SECURE === "true",
-          auth: {
-            user,
-            pass,
-          },
+          ...(auth === undefined ? {} : { auth }),
         };
         this.logger.log(
-          `Using SMTP authentication with ${host ?? "unknown"}:${String(port)}`,
+          `Using SMTP ${auth === undefined ? "(no auth)" : "authentication"} with ${host ?? "unknown"}:${String(port)}`,
         );
       } else {
         this.logger.warn("Using Ethereal Email for development");
@@ -192,22 +206,17 @@ export class EmailService {
           `Attempting to send email to ${to} (attempt ${String(attempt)}/${String(retries)})`,
         );
 
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
         const info: SentMessageInfo =
           await this.transporter.sendMail(mailOptions);
 
         if (process.env.NODE_ENV === "development") {
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
           const previewUrl = nodemailer.getTestMessageUrl(info);
           if (previewUrl !== false) {
             this.logger.log(`Preview URL: ${previewUrl}`);
           }
         }
 
-        this.logger.log(
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-          `Email sent successfully to ${to}: ${String(info.messageId)}`,
-        );
+        this.logger.log(`Email sent successfully to ${to}: ${info.messageId}`);
         return true;
       } catch (error) {
         const isLastAttempt = attempt === retries;
@@ -248,7 +257,7 @@ export class EmailService {
     }
   }
 
-  private generateGoogleMapsUrl(
+  private generateOpenStreetMapUrl(
     latitude?: number | null,
     longitude?: number | null,
     address?: string,
@@ -261,46 +270,32 @@ export class EmailService {
       longitude !== null &&
       longitude !== 0
     ) {
-      return `https://www.google.com/maps/search/?api=1&query=${String(latitude)},${String(longitude)}`;
+      return `https://www.openstreetmap.org/?mlat=${String(latitude)}&mlon=${String(longitude)}#map=14/${String(latitude)}/${String(longitude)}`;
     } else if (address !== undefined && address !== "") {
-      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+      return `https://www.openstreetmap.org/search?query=${encodeURIComponent(address)}`;
     }
     return "";
   }
 
-  private generateStaticMapUrl(
+  private generateOpenStreetMapStaticUrl(
     latitude?: number | null,
     longitude?: number | null,
-    address?: string,
   ): string {
-    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-    if (apiKey === undefined || apiKey === "") {
-      this.logger.warn(
-        "Google Maps API key not provided, static maps disabled",
-      );
+    if (
+      latitude === undefined ||
+      latitude === null ||
+      latitude === 0 ||
+      longitude === undefined ||
+      longitude === null ||
+      longitude === 0
+    ) {
       return "";
     }
 
     const size = "600x400";
     const zoom = "14";
-    const maptype = "roadmap";
-
-    if (
-      latitude !== undefined &&
-      latitude !== null &&
-      latitude !== 0 &&
-      longitude !== undefined &&
-      longitude !== null &&
-      longitude !== 0
-    ) {
-      const marker = `markers=color:red%7Clabel:M%7C${String(latitude)},${String(longitude)}`;
-      return `https://maps.googleapis.com/maps/api/staticmap?center=${String(latitude)},${String(longitude)}&zoom=${zoom}&size=${size}&maptype=${maptype}&${marker}&key=${apiKey}`;
-    } else if (address !== undefined && address !== "") {
-      const encodedAddress = encodeURIComponent(address);
-      const marker = `markers=color:red%7Clabel:M%7C${encodedAddress}`;
-      return `https://maps.googleapis.com/maps/api/staticmap?center=${encodedAddress}&zoom=${zoom}&size=${size}&maptype=${maptype}&${marker}&key=${apiKey}`;
-    }
-    return "";
+    const marker = `${String(latitude)},${String(longitude)},red-pushpin`;
+    return `https://staticmap.openstreetmap.de/staticmap.php?center=${String(latitude)},${String(longitude)}&zoom=${zoom}&size=${size}&maptype=mapnik&markers=${marker}`;
   }
 
   generateMatchNotificationEmail(
@@ -347,15 +342,14 @@ export class EmailService {
         : "";
     const cityPart = offer.city === "" ? "" : `, ${offer.city}`;
     const addressText = `${streetPart}${streetNumberPart}${cityPart}`;
-    const mapsUrl = this.generateGoogleMapsUrl(
+    const mapsUrl = this.generateOpenStreetMapUrl(
       offer.latitude,
       offer.longitude,
       addressText,
     );
-    const staticMapUrl = this.generateStaticMapUrl(
+    const staticMapUrl = this.generateOpenStreetMapStaticUrl(
       offer.latitude,
       offer.longitude,
-      addressText,
     );
 
     return generateMatchNotificationTemplate({

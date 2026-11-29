@@ -4,60 +4,74 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: mieszkaniownik-backend
+    # Only reachable from the host reverse proxy / localhost; not exposed publicly.
     ports:
-      - "5001:5001"
+      - "127.0.0.1:5001:5001"
     env_file:
       - .env
     environment:
-      - NODE_ENV=development
+      - NODE_ENV=${NODE_ENV:-production}
+      - PORT=5001
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-mieszkaniownik}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-mieszkaniownik}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mieszkaniownik}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ./prisma:/app/prisma
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -qO- http://localhost:5001/health >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
     networks:
       - mieszkaniownik-backend-net
     restart: unless-stopped
 
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15.8-alpine@sha256:8b963ea3038c3b32182ee7f592ccde21242fa7c5fd9d1b72aa333c27f1bfc809
     container_name: mieszkaniownik-db-backend
-    restart: always
-    env_file:
-      - .env
+    restart: unless-stopped
     environment:
       - POSTGRES_DB=${POSTGRES_DB:-mieszkaniownik}
-      - POSTGRES_USER=${POSTGRES_USER:-postgres}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-password}
+      - POSTGRES_USER=${POSTGRES_USER:-mieszkaniownik}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD}
+    # Local access only (e.g. `psql -h 127.0.0.1`); not published publicly.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_backend_data:/var/lib/postgresql/data
     networks:
       - mieszkaniownik-backend-net
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mieszkaniownik}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: mieszkaniownik-redis-backend
+    command: ["sh", "-c", 'redis-server --requirepass "$${REDIS_PASSWORD}"']
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD}
+    # Local access only; not published publicly.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_backend_data:/data
     networks:
       - mieszkaniownik-backend-net
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        ["CMD-SHELL", 'redis-cli -a "$${REDIS_PASSWORD}" ping | grep -q PONG']
       interval: 10s
       timeout: 3s
       retries: 5

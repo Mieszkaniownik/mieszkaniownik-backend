@@ -1,8 +1,8 @@
-import type { Offer } from "@prisma/client";
-
 import { Injectable, Logger } from "@nestjs/common";
 
 import { DatabaseService } from "../database/database.service";
+import type { Offer } from "../generated/prisma/client";
+import { calculateDensity } from "./density";
 import { AnalyseQueryDto } from "./dto/analyse-query.dto";
 import {
   AnalysedData,
@@ -10,6 +10,27 @@ import {
   AnalysisStats,
   DataAvailabilityStats,
 } from "./dto/analysed-data.interface";
+
+const ANALYSIS_SELECT = {
+  id: true,
+  title: true,
+  price: true,
+  views: true,
+  latitude: true,
+  longitude: true,
+  createdAt: true,
+  footage: true,
+  rooms: true,
+  street: true,
+  streetNumber: true,
+  district: true,
+  city: true,
+  images: true,
+  link: true,
+  available: true,
+} as const;
+
+type AnalysisOffer = Pick<Offer, keyof typeof ANALYSIS_SELECT>;
 
 @Injectable()
 export class AnalyseService {
@@ -116,6 +137,7 @@ export class AnalyseService {
       orderBy: {
         createdAt: "desc",
       },
+      select: ANALYSIS_SELECT,
       take: limit,
     });
 
@@ -163,7 +185,7 @@ export class AnalyseService {
         },
       },
       include: {
-        offer: true,
+        offer: { select: ANALYSIS_SELECT },
       },
       orderBy: {
         matchedAt: "desc",
@@ -210,7 +232,7 @@ export class AnalyseService {
   }
 
   private processOffers(
-    offers: Offer[],
+    offers: AnalysisOffer[],
     matchIdMap?: Map<number, number>,
   ): AnalysedOffer[] {
     const viewsPerDayList = offers.map((offer) =>
@@ -354,39 +376,14 @@ export class AnalyseService {
     return views / daysForCalculation;
   }
 
-  private calculateDensity(offers: Offer[]): Map<number, number> {
-    const densityRadius = 0.01;
-    const densityMap = new Map<number, number>();
-
-    for (const [index, offer] of offers.entries()) {
-      if (offer.latitude === null || offer.longitude === null) {
-        densityMap.set(index, 0);
-        continue;
-      }
-
-      const lat = Number(offer.latitude);
-      const lng = Number(offer.longitude);
-      let nearbyCount = 0;
-
-      for (const otherOffer of offers) {
-        if (otherOffer.latitude === null || otherOffer.longitude === null) {
-          continue;
-        }
-
-        const otherLat = Number(otherOffer.latitude);
-        const otherLng = Number(otherOffer.longitude);
-
-        const distance = Math.hypot(lat - otherLat, lng - otherLng);
-
-        if (distance <= densityRadius) {
-          nearbyCount++;
-        }
-      }
-
-      densityMap.set(index, nearbyCount);
-    }
-
-    return densityMap;
+  private calculateDensity(offers: AnalysisOffer[]): Map<number, number> {
+    const counts = calculateDensity(
+      offers.map((offer) => ({
+        latitude: offer.latitude === null ? null : Number(offer.latitude),
+        longitude: offer.longitude === null ? null : Number(offer.longitude),
+      })),
+    );
+    return new Map(counts.entries());
   }
 
   private buildOfferWhereClause(
