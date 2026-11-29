@@ -62,13 +62,8 @@ export class AuthController {
   })
   async signIn(
     @Body() loginDto: LoginDto,
-    @Req() request: Request,
   ): Promise<ResponseDto> {
-    return this.authService.signIn(
-      loginDto.email,
-      loginDto.password,
-      request.ip,
-    );
+    return this.authService.signIn(loginDto.email, loginDto.password);
   }
 
   @Post("register")

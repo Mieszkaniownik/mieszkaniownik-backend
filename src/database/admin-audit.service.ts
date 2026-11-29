@@ -1,7 +1,10 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { Cron, CronExpression } from "@nestjs/schedule";
 
 import type { Prisma } from "../generated/prisma/client";
 import { DatabaseService } from "./database.service";
+
+const AUDIT_RETENTION_DAYS = 180;
 
 @Injectable()
 export class AdminAuditService {
@@ -27,6 +30,14 @@ export class AdminAuditService {
         `Failed to write audit log for ${action}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  async purgeOld(): Promise<void> {
+    const cutoff = new Date(Date.now() - AUDIT_RETENTION_DAYS * 86_400_000);
+    await this.database.adminAuditLog.deleteMany({
+      where: { createdAt: { lt: cutoff } },
+    });
   }
 
   async list(limit = 100) {
