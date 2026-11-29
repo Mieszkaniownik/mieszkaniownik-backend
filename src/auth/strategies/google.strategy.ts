@@ -29,7 +29,7 @@ export class GoogleStrategy extends PassportStrategy(Strategy, "google") {
       callbackURL:
         process.env.GOOGLE_CALLBACK_URL ??
         "http://localhost:5001/auth/google/callback",
-      scope: ["email", "profile"],
+      scope: ["email"],
       store: oauthStateStore as unknown as StateStore,
     });
   }
@@ -46,17 +46,12 @@ export class GoogleStrategy extends PassportStrategy(Strategy, "google") {
       const emails = profileData.emails as
         | Record<string, unknown>[]
         | undefined;
-      const photos = profileData.photos as
-        | Record<string, unknown>[]
-        | undefined;
 
       const emailValue = emails?.[0]?.value;
-      const pictureValue = photos?.[0]?.value;
 
       const user = {
         googleId: String(id),
         email: typeof emailValue === "string" ? emailValue : "",
-        picture: typeof pictureValue === "string" ? pictureValue : undefined,
         accessToken,
         refreshToken,
       };

@@ -2,6 +2,7 @@ import { Queue } from "bullmq";
 
 import { InjectQueue } from "@nestjs/bullmq";
 import { Injectable, Logger } from "@nestjs/common";
+import { Cron, CronExpression } from "@nestjs/schedule";
 
 import { DatabaseService } from "../database/database.service";
 import { NotificationMethod } from "../generated/prisma/client";
@@ -11,6 +12,8 @@ import {
   EmailJobData,
   MatchNotificationData,
 } from "./dto/job-data.dto";
+
+const NOTIFICATION_RETENTION_DAYS = 30;
 
 @Injectable()
 export class NotificationService {
@@ -288,7 +291,12 @@ export class NotificationService {
     this.logger.log(`Notification retry initiated: ${String(notificationId)}`);
   }
 
-  async cleanup(olderThanDays = 30): Promise<number> {
+  @Cron(CronExpression.EVERY_DAY_AT_3AM)
+  async scheduledCleanup(): Promise<void> {
+    await this.cleanup(NOTIFICATION_RETENTION_DAYS);
+  }
+
+  async cleanup(olderThanDays = NOTIFICATION_RETENTION_DAYS): Promise<number> {
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - olderThanDays);
 
@@ -297,7 +305,6 @@ export class NotificationService {
         createdAt: {
           lt: cutoffDate,
         },
-        sent: true,
       },
     });
 
