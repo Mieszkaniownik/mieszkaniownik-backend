@@ -59,15 +59,8 @@ export class AuthService {
     return claimed;
   }
 
-  private logAuthFailure(reason: string, email: string, ip?: string): void {
-    const atIndex = email.indexOf("@");
-    const masked =
-      atIndex > 0
-        ? `${email.slice(0, 3)}***${email.slice(atIndex)}`
-        : `${email.slice(0, 3)}***`;
-    this.logger.warn(
-      `Login failed (${reason}) for ${masked} from ${ip ?? "unknown"}`,
-    );
+  private logAuthFailure(reason: string): void {
+    this.logger.warn(`Login failed (${reason})`);
   }
 
   async validateToken(payload: {
@@ -89,20 +82,19 @@ export class AuthService {
   async signIn(
     email: string,
     password: string,
-    ip?: string,
   ): Promise<ResponseDto> {
     const user = await this.userService.findOne(email).catch(() => null);
     if (user === null) {
       await compare(password, DUMMY_PASSWORD_HASH).catch(() => false);
-      this.logAuthFailure("unknown_email", email, ip);
+      this.logAuthFailure("unknown_email");
       throw new UnauthorizedException();
     }
     if (!user.active) {
-      this.logAuthFailure("inactive", email, ip);
+      this.logAuthFailure("inactive");
       throw new UnauthorizedException();
     }
     if (user.lockedUntil !== null && user.lockedUntil > new Date()) {
-      this.logAuthFailure("locked", email, ip);
+      this.logAuthFailure("locked");
       throw new UnauthorizedException(
         "Account temporarily locked. Try again later.",
       );
@@ -120,16 +112,12 @@ export class AuthService {
 
     if (!passwordMatches) {
       const { locked } = await this.userService.incrementFailedLogin(email);
-      this.logAuthFailure(
-        locked ? "wrong_password_locked" : "wrong_password",
-        email,
-        ip,
-      );
+      this.logAuthFailure(locked ? "wrong_password_locked" : "wrong_password");
       throw new UnauthorizedException();
     }
 
     if (!user.emailVerified) {
-      this.logAuthFailure("unverified", email, ip);
+      this.logAuthFailure("unverified");
       throw new ForbiddenException(
         "Email address not verified. Check your inbox or request a new link.",
       );
@@ -327,7 +315,6 @@ export class AuthService {
       if (user === null) {
         const registerDto: RegisterDto = {
           email: discordUser.email,
-          username: discordUser.username,
           discordId: discordUser.discordId,
           password: "",
         };

@@ -68,15 +68,11 @@ export class DiscordStrategy extends PassportStrategy(
       const discordProfile = (await response.json()) as DiscordProfile;
 
       const id = discordProfile.id;
-      const username = discordProfile.username;
       const email = discordProfile.email;
-      const avatar = discordProfile.avatar;
 
       const user = {
         discordId: id,
         email: email ?? "",
-        username,
-        avatar,
         accessToken,
         refreshToken,
       };
