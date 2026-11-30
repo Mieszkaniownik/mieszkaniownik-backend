@@ -16,6 +16,10 @@ import { OAuthRefreshService } from "./services/oauth-refresh.service";
     DatabaseModule,
     BullModule.registerQueue({
       name: "notifications",
+      defaultJobOptions: {
+        removeOnComplete: { age: 3600 },
+        removeOnFail: { age: 604_800 },
+      },
     }),
   ],
   controllers: [
